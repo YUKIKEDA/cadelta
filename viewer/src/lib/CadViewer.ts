@@ -54,7 +54,7 @@ function disposeGroup(g: THREE.Group): void {
  * Pure vanilla Three.js CAD diff viewer (decoupled from any UI framework).
  * - Z-up CAD OrbitControls with screen-space panning & cursor-centered zoom
  * - Part-level merged GLB meshes + O(log F) binary search face picking
- * - Overlay & synchronized Side-by-Side modes
+ * - Overlay (with dedicated removed-only old faces to avoid Z-fighting) & Side-by-Side modes
  * - XYZ Section Plane clipping & B-Rep edge overlay
  */
 export class CadViewer {
@@ -69,10 +69,12 @@ export class CadViewer {
   private pointerDownPos = new THREE.Vector2();
 
   private oldGroup = new THREE.Group();
+  private oldRemovedGroup = new THREE.Group();
   private newGroup = new THREE.Group();
   private edgesOldGroup = new THREE.Group();
   private edgesNewGroup = new THREE.Group();
-  private highlightGroup = new THREE.Group();
+  private highlightOldGroup = new THREE.Group();
+  private highlightNewGroup = new THREE.Group();
 
   private pickables: PickableMeshRecord[] = [];
   private faceIndexById = new Map<string, { record: PickableMeshRecord; entry: FaceRangeEntry }>();
@@ -112,7 +114,7 @@ export class CadViewer {
     this.renderer.setSize(w, h);
 
     this.camera = new THREE.PerspectiveCamera(38, w / h, 0.1, 100000);
-    // CRITICAL: Set CAD Z-up BEFORE constructing OrbitControls so its internal
+    // Set CAD Z-up BEFORE constructing OrbitControls so its internal
     // up-axis quaternion matches Z-up instead of twisting around Y-up.
     this.camera.up.set(0, 0, 1);
     this.camera.position.set(160, -160, 140);
@@ -141,9 +143,11 @@ export class CadViewer {
 
     this.sceneOld.add(this.oldGroup);
     this.sceneOld.add(this.edgesOldGroup);
+    this.sceneOld.add(this.highlightOldGroup);
     this.sceneNew.add(this.newGroup);
+    this.sceneNew.add(this.oldRemovedGroup);
     this.sceneNew.add(this.edgesNewGroup);
-    this.sceneNew.add(this.highlightGroup);
+    this.sceneNew.add(this.highlightNewGroup);
 
     this.renderer.domElement.addEventListener('pointerdown', this.onPointerDown);
     this.renderer.domElement.addEventListener('pointerup', this.onPointerUp);
@@ -194,7 +198,7 @@ export class CadViewer {
     const manifestFile = findByName('diff_manifest.json');
     if (!manifestFile) {
       throw new Error(
-        'diff_manifest.json が見つかりません。cadelta diff の出力フォルダ（diff_manifest.json / diff_result.glb 等）を選択してください。',
+        'diff_manifest.json が見つかりません。cadelta diff の出力フォルダを選択してください。',
       );
     }
 
@@ -204,7 +208,9 @@ export class CadViewer {
       throw new Error(`GLB ファイル (${manifest.glb_file}) が見つかりません。`);
     }
 
-    const edgesJsonFile = manifest.edges_json_file ? findByName(manifest.edges_json_file) : undefined;
+    const edgesJsonFile = manifest.edges_json_file
+      ? findByName(manifest.edges_json_file)
+      : undefined;
     const edgesBinFile = manifest.edges_bin_file ? findByName(manifest.edges_bin_file) : undefined;
 
     const glbUrl = URL.createObjectURL(glbFile);
@@ -234,7 +240,6 @@ export class CadViewer {
     const loader = new GLTFLoader();
     const gltf = await loader.loadAsync(glbUrl);
 
-    // Index faces by GLB node name from manifest (old_node_name / new_node_name)
     const nodeFacesMap = new Map<
       string,
       { part: PartDiff; side: 'old' | 'new'; faces: FaceDiff[] }
@@ -269,7 +274,7 @@ export class CadViewer {
       nonIndexed.applyMatrix4(obj.matrixWorld);
       nonIndexed.computeVertexNormals();
 
-      const posAttr = nonIndexed.getAttribute('position');
+      const posAttr = nonIndexed.getAttribute('position') as THREE.BufferAttribute;
       const triCount = Math.floor(posAttr.count / 3);
       const colors = new Float32Array(posAttr.count * 3);
 
@@ -324,6 +329,12 @@ export class CadViewer {
 
       if (side === 'old') {
         this.oldGroup.add(mesh);
+        // Extract only Removed faces into a dedicated overlay mesh so unchanged
+        // old faces never Z-fight with new faces in Overlay mode.
+        const removedRanges = ranges.filter((r) => r.face.status === 'Removed');
+        if (removedRanges.length > 0) {
+          this.addRemovedOverlayMesh(nodeName, posAttr, removedRanges);
+        }
       } else {
         this.newGroup.add(mesh);
       }
@@ -342,6 +353,49 @@ export class CadViewer {
     this.applyViewMode();
     this.updateSectionPlane();
     this.fitCameraToScene('iso');
+  }
+
+  private addRemovedOverlayMesh(
+    nodeName: string,
+    srcPos: THREE.BufferAttribute,
+    removedRanges: FaceRangeEntry[],
+  ): void {
+    let totalTris = 0;
+    for (const r of removedRanges) {
+      totalTris += r.end - r.start;
+    }
+    if (totalTris <= 0) return;
+
+    const outPos = new Float32Array(totalTris * 9);
+    let cursor = 0;
+    for (const r of removedRanges) {
+      for (let t = r.start; t < r.end; ++t) {
+        const base = t * 3;
+        for (let v = 0; v < 3; ++v) {
+          outPos[cursor++] = srcPos.getX(base + v);
+          outPos[cursor++] = srcPos.getY(base + v);
+          outPos[cursor++] = srcPos.getZ(base + v);
+        }
+      }
+    }
+
+    const geom = new THREE.BufferGeometry();
+    geom.setAttribute('position', new THREE.BufferAttribute(outPos, 3));
+    geom.computeVertexNormals();
+    const mat = new THREE.MeshStandardMaterial({
+      color: STATUS_COLORS.Removed,
+      roughness: 0.45,
+      metalness: 0.1,
+      side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: 1,
+      polygonOffsetUnits: 1,
+      clippingPlanes: [this.clippingPlane],
+      clipShadows: true,
+    });
+    const mesh = new THREE.Mesh(geom, mat);
+    mesh.name = `overlay_removed_${nodeName}`;
+    this.oldRemovedGroup.add(mesh);
   }
 
   private resolveNodeName(obj: THREE.Object3D, map: Map<string, unknown>): string {
@@ -419,16 +473,14 @@ export class CadViewer {
 
   private applyViewMode(): void {
     if (this.viewMode === 'overlay') {
-      this.sceneOld.remove(this.oldGroup);
-      this.sceneNew.add(this.oldGroup);
+      this.oldRemovedGroup.visible = true;
+      this.sceneOld.remove(this.highlightOldGroup);
+      this.sceneNew.add(this.highlightOldGroup);
       for (const rec of this.pickables) {
         const mat = rec.mesh.material as THREE.MeshStandardMaterial;
         const hasChanged = Boolean(rec.mesh.userData.hasChangedFace);
         if (rec.side === 'old') {
-          rec.mesh.visible = hasChanged;
-          mat.transparent = false;
-          mat.opacity = 0.96;
-          mat.depthWrite = true;
+          rec.mesh.visible = false;
         } else if (hasChanged) {
           rec.mesh.visible = true;
           mat.transparent = false;
@@ -443,8 +495,9 @@ export class CadViewer {
         mat.needsUpdate = true;
       }
     } else {
-      this.sceneNew.remove(this.oldGroup);
-      this.sceneOld.add(this.oldGroup);
+      this.oldRemovedGroup.visible = false;
+      this.sceneNew.remove(this.highlightOldGroup);
+      this.sceneOld.add(this.highlightOldGroup);
       for (const rec of this.pickables) {
         const mat = rec.mesh.material as THREE.MeshStandardMaterial;
         rec.mesh.visible = true;
@@ -472,7 +525,8 @@ export class CadViewer {
   }
 
   public highlightAndFocusFace(faceId: string | null, focusCamera = true): void {
-    disposeGroup(this.highlightGroup);
+    disposeGroup(this.highlightOldGroup);
+    disposeGroup(this.highlightNewGroup);
     if (!faceId) return;
 
     const found = this.faceIndexById.get(faceId);
@@ -501,7 +555,8 @@ export class CadViewer {
         side: THREE.DoubleSide,
         depthTest: false,
       });
-      this.highlightGroup.add(new THREE.Mesh(geom, mat));
+      const targetGroup = record.side === 'old' ? this.highlightOldGroup : this.highlightNewGroup;
+      targetGroup.add(new THREE.Mesh(geom, mat));
     }
 
     if (focusCamera) {
@@ -629,10 +684,12 @@ export class CadViewer {
 
   private clearScene(): void {
     disposeGroup(this.oldGroup);
+    disposeGroup(this.oldRemovedGroup);
     disposeGroup(this.newGroup);
     disposeGroup(this.edgesOldGroup);
     disposeGroup(this.edgesNewGroup);
-    disposeGroup(this.highlightGroup);
+    disposeGroup(this.highlightOldGroup);
+    disposeGroup(this.highlightNewGroup);
     this.pickables = [];
     this.faceIndexById.clear();
   }

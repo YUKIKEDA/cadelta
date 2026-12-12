@@ -1,0 +1,23 @@
+[package]
+name = "cadelta-cli"
+description = "Command-line interface for cadelta 3D CAD STEP geometric diff"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "cadelta"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+cadelta-core.workspace = true
+clap.workspace = true
+serde_json.workspace = true
+truck-modeling.workspace = true
+truck-stepio.workspace = true

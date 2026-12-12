@@ -1,0 +1,27 @@
+[package]
+name = "cadelta-core"
+description = "Pure Rust 3D CAD STEP geometric diff engine powered by Truck"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+nalgebra.workspace = true
+rayon.workspace = true
+ruststep.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+truck-base.workspace = true
+truck-geometry.workspace = true
+truck-meshalgo.workspace = true
+truck-modeling.workspace = true
+truck-polymesh.workspace = true
+truck-stepio.workspace = true
+truck-topology.workspace = true

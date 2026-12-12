@@ -1,0 +1,84 @@
+{
+  "schema_version": "1.0.0",
+  "binary_file": "edges.bin",
+  "format": "float32_xyz_pairs",
+  "parts": [
+    {
+      "node_name": "old_P0",
+      "part_name": "Shell_17",
+      "side": "old",
+      "byte_offset": 0,
+      "vertex_count": 24
+    },
+    {
+      "node_name": "old_P1",
+      "part_name": "Shell_167",
+      "side": "old",
+      "byte_offset": 288,
+      "vertex_count": 24
+    },
+    {
+      "node_name": "old_P2",
+      "part_name": "Shell_317",
+      "side": "old",
+      "byte_offset": 576,
+      "vertex_count": 24
+    },
+    {
+      "node_name": "old_P3",
+      "part_name": "Shell_467",
+      "side": "old",
+      "byte_offset": 864,
+      "vertex_count": 24
+    },
+    {
+      "node_name": "old_P4",
+      "part_name": "Shell_617",
+      "side": "old",
+      "byte_offset": 1152,
+      "vertex_count": 24
+    },
+    {
+      "node_name": "new_P0",
+      "part_name": "Shell_17",
+      "side": "new",
+      "byte_offset": 1440,
+      "vertex_count": 24
+    },
+    {
+      "node_name": "new_P1",
+      "part_name": "Shell_167",
+      "side": "new",
+      "byte_offset": 1728,
+      "vertex_count": 24
+    },
+    {
+      "node_name": "new_P2",
+      "part_name": "Shell_317",
+      "side": "new",
+      "byte_offset": 2016,
+      "vertex_count": 24
+    },
+    {
+      "node_name": "new_P3",
+      "part_name": "Shell_467",
+      "side": "new",
+      "byte_offset": 2304,
+      "vertex_count": 24
+    },
+    {
+      "node_name": "new_P4",
+      "part_name": "Shell_617",
+      "side": "new",
+      "byte_offset": 2592,
+      "vertex_count": 24
+    },
+    {
+      "node_name": "new_P5",
+      "part_name": "Shell_767",
+      "side": "new",
+      "byte_offset": 2880,
+      "vertex_count": 24
+    }
+  ]
+}

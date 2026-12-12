@@ -1,0 +1,8 @@
+/* cadelta Furo theme overrides */
+.sd-card {
+  border-radius: 10px;
+}
+
+article table {
+  font-size: 0.92rem;
+}

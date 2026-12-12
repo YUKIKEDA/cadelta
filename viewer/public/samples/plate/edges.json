@@ -1,0 +1,21 @@
+{
+  "schema_version": "1.0.0",
+  "binary_file": "edges.bin",
+  "format": "float32_xyz_pairs",
+  "parts": [
+    {
+      "node_name": "old_P0",
+      "part_name": "Shell_17",
+      "side": "old",
+      "byte_offset": 0,
+      "vertex_count": 24
+    },
+    {
+      "node_name": "new_P0",
+      "part_name": "Shell_17",
+      "side": "new",
+      "byte_offset": 288,
+      "vertex_count": 24
+    }
+  ]
+}

@@ -1,0 +1,48 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/cadelta-core",
+    "crates/cadelta-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "Apache-2.0"
+repository = "https://github.com/YUKIKEDA/cadelta"
+authors = ["cadelta contributors"]
+
+[workspace.dependencies]
+cadelta-core = { path = "crates/cadelta-core", version = "0.1.0" }
+truck-base = "0.5"
+truck-geometry = "0.5"
+truck-topology = "0.6"
+truck-modeling = "0.6"
+truck-polymesh = "0.6"
+truck-meshalgo = { version = "0.4", default-features = false, features = ["tessellation"] }
+truck-stepio = "0.3"
+ruststep = "0.4"
+nalgebra = { version = "0.33", features = ["serde-serialize"] }
+rayon = "1.10"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"
+clap = { version = "4.5", features = ["derive"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+module_name_repetitions = "allow"
+cast_precision_loss = "allow"
+cast_possible_truncation = "allow"
+cast_sign_loss = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+too_many_lines = "allow"
+similar_names = "allow"
+many_single_char_names = "allow"

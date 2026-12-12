@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildViewCubeRegions, computeCameraPositionForDirection } from '../src/lib/viewCube.js';
+import {
+  buildViewCubeRegions,
+  computeCameraPositionForDirection,
+  easeOutCubic,
+  interpolateCameraOrbit,
+} from '../src/lib/viewCube.js';
 
 test('buildViewCubeRegions produces exactly 6 faces, 12 edges, and 8 corners', () => {
   const regions = buildViewCubeRegions();
@@ -60,4 +65,29 @@ test('computeCameraPositionForDirection preserves distance and avoids Z-up gimba
   assert.ok(Math.abs(botDist - dist) < 1e-6);
   assert.ok(bottom[1] < target[1]);
   assert.ok(bottom[2] < target[2] - dist * 0.999);
+});
+
+test('interpolateCameraOrbit smoothly orbits 90deg and 180deg without collapsing through origin', () => {
+  assert.equal(easeOutCubic(-0.2), 0);
+  assert.equal(easeOutCubic(0), 0);
+  assert.equal(easeOutCubic(1), 1);
+  assert.equal(easeOutCubic(1.5), 1);
+  assert.ok(easeOutCubic(0.5) > 0.5);
+
+  const origin: [number, number, number] = [0, 0, 0];
+
+  // 90° 回転（前 -> 右）の途中でも距離 100 を保つ
+  const mid90 = interpolateCameraOrbit([0, -100, 0], [100, 0, 0], origin, origin, 0.5);
+  const r90 = Math.hypot(mid90.position[0], mid90.position[1], mid90.position[2]);
+  assert.ok(Math.abs(r90 - 100) < 1e-6);
+  assert.ok(mid90.position[0] > 0 && mid90.position[1] < 0);
+
+  // 180° 反転（前 -> 後）でも原点を通らず距離 100 の外周を回り込む
+  const mid180 = interpolateCameraOrbit([0, -100, 0], [0, 100, 0], origin, origin, 0.35);
+  const r180 = Math.hypot(mid180.position[0], mid180.position[1], mid180.position[2]);
+  assert.ok(Math.abs(r180 - 100) < 1e-6);
+  assert.ok(Math.abs(mid180.position[0]) > 10, 'must orbit around outside on 180deg flip');
+
+  const end180 = interpolateCameraOrbit([0, -100, 0], [0, 100, 0], origin, origin, 1.0);
+  assert.ok(Math.abs(end180.position[1] - 100) < 1e-6);
 });

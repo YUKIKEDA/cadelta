@@ -5,6 +5,8 @@ import { binarySearchFace, type FaceRangeEntry } from './diffUtils';
 import {
   buildViewCubeRegions,
   computeCameraPositionForDirection,
+  easeOutCubic,
+  interpolateCameraOrbit,
   VIEW_CUBE_MARGIN_PX,
   VIEW_CUBE_SIZE_PX,
   type ViewCubeRegion,
@@ -99,8 +101,18 @@ export class CadViewer {
   private sectionAxis: SectionAxis = 'none';
   private sectionRatio = 0.5;
 
-  private animTargetPos: THREE.Vector3 | null = null;
-  private animTargetLook: THREE.Vector3 | null = null;
+  private cameraAnim: {
+    startMs: number;
+    durationMs: number;
+    startPos: [number, number, number];
+    endPos: [number, number, number];
+    startTarget: [number, number, number];
+    endTarget: [number, number, number];
+    startHalfH: number;
+    endHalfH: number;
+    startZoom: number;
+    endZoom: number;
+  } | null = null;
   private rafId = 0;
   private resizeObserver: ResizeObserver;
   private callbacks: CadViewerCallbacks;
@@ -166,8 +178,7 @@ export class CadViewer {
     this.controls.maxDistance = 50000;
 
     this.controls.addEventListener('start', () => {
-      this.animTargetPos = null;
-      this.animTargetLook = null;
+      this.cameraAnim = null;
     });
 
     this.setupLighting(this.sceneOld);
@@ -410,7 +421,7 @@ export class CadViewer {
 
     this.applyViewMode();
     this.updateSectionPlane();
-    this.fitCameraToScene('iso');
+    this.fitCameraToScene('iso', false);
   }
 
   private addRemovedOverlayMesh(
@@ -696,13 +707,23 @@ export class CadViewer {
       }
       const diag = new THREE.Vector3(...f.bbox.max).distanceTo(new THREE.Vector3(...f.bbox.min));
       const dist = Math.max(35, diag * 2.2);
-      this.animTargetLook = c;
-      this.animTargetPos = c.clone().addScaledVector(n, dist);
+      const endPos = c.clone().addScaledVector(n, dist);
+      this.startCameraTransition(
+        [endPos.x, endPos.y, endPos.z],
+        [c.x, c.y, c.z],
+        this.orthoHalfHeight,
+        this.orthoCamera.zoom,
+      );
     }
   }
 
-  /** シーン全体が収まるようにカメラを標準視点プリセットへ配置する。 */
-  public fitCameraToScene(preset: CameraPreset = 'iso'): void {
+  /**
+   * シーン全体が収まるようにカメラを標準視点プリセットへ配置する。
+   *
+   * @param preset 視点プリセット（既定: `'iso'`）
+   * @param smooth `true` のときは球面補間で滑らかに遷移する（既定: `true`）
+   */
+  public fitCameraToScene(preset: CameraPreset = 'iso', smooth = true): void {
     if (!this.manifest) return;
     const min = new THREE.Vector3(...this.manifest.scene_bbox.min);
     const max = new THREE.Vector3(...this.manifest.scene_bbox.max);
@@ -726,18 +747,29 @@ export class CadViewer {
         break;
     }
 
-    this.animTargetPos = null;
-    this.animTargetLook = null;
-    this.orthoHalfHeight = diag * 0.65;
-    this.orthoCamera.zoom = 1;
-    this.controls.target.copy(center);
-    this.camera.position.copy(center).add(offset);
-    this.handleResize();
-    this.controls.update();
+    const endPos = center.clone().add(offset);
+    const nextHalfH = diag * 0.65;
+    if (!smooth) {
+      this.cameraAnim = null;
+      this.orthoHalfHeight = nextHalfH;
+      this.orthoCamera.zoom = 1;
+      this.controls.target.copy(center);
+      this.camera.position.copy(endPos);
+      this.handleResize();
+      this.controls.update();
+      return;
+    }
+
+    this.startCameraTransition(
+      [endPos.x, endPos.y, endPos.z],
+      [center.x, center.y, center.z],
+      nextHalfH,
+      1,
+    );
   }
 
   /**
-   * 指定した視線方向ベクトルへカメラを即座にスナップする（ViewCube の 26 方向操作用）。
+   * 指定した視線方向ベクトルへカメラを球面補間で滑らかに遷移する（ViewCube 26 方向操作用）。
    *
    * @param direction 注視点からカメラへ向かう方向ベクトル `[dx, dy, dz]`
    */
@@ -748,11 +780,29 @@ export class CadViewer {
       this.controls.target.z,
     ];
     const dist = Math.max(10, this.camera.position.distanceTo(this.controls.target));
-    const [cx, cy, cz] = computeCameraPositionForDirection(target, direction, dist);
-    this.animTargetPos = null;
-    this.animTargetLook = null;
-    this.camera.position.set(cx, cy, cz);
-    this.controls.update();
+    const endPos = computeCameraPositionForDirection(target, direction, dist);
+    this.startCameraTransition(endPos, target, this.orthoHalfHeight, this.orthoCamera.zoom);
+  }
+
+  private startCameraTransition(
+    endPos: [number, number, number],
+    endTarget: [number, number, number],
+    endHalfH: number,
+    endZoom: number,
+    durationMs = 260,
+  ): void {
+    this.cameraAnim = {
+      startMs: performance.now(),
+      durationMs,
+      startPos: [this.camera.position.x, this.camera.position.y, this.camera.position.z],
+      endPos,
+      startTarget: [this.controls.target.x, this.controls.target.y, this.controls.target.z],
+      endTarget,
+      startHalfH: this.orthoHalfHeight,
+      endHalfH,
+      startZoom: this.orthoCamera.zoom,
+      endZoom,
+    };
   }
 
   private initViewCube(): void {
@@ -985,15 +1035,23 @@ export class CadViewer {
   private animate = (): void => {
     this.rafId = requestAnimationFrame(this.animate);
 
-    if (this.animTargetPos && this.animTargetLook) {
-      this.camera.position.lerp(this.animTargetPos, 0.14);
-      this.controls.target.lerp(this.animTargetLook, 0.14);
-      if (
-        this.camera.position.distanceTo(this.animTargetPos) < 0.25 &&
-        this.controls.target.distanceTo(this.animTargetLook) < 0.25
-      ) {
-        this.animTargetPos = null;
-        this.animTargetLook = null;
+    if (this.cameraAnim) {
+      const a = this.cameraAnim;
+      const t = Math.min(1, (performance.now() - a.startMs) / a.durationMs);
+      const k = easeOutCubic(t);
+      const { position, target } = interpolateCameraOrbit(
+        a.startPos,
+        a.endPos,
+        a.startTarget,
+        a.endTarget,
+        t,
+      );
+      this.camera.position.set(position[0], position[1], position[2]);
+      this.controls.target.set(target[0], target[1], target[2]);
+      this.orthoHalfHeight = a.startHalfH + (a.endHalfH - a.startHalfH) * k;
+      this.orthoCamera.zoom = a.startZoom + (a.endZoom - a.startZoom) * k;
+      if (t >= 1) {
+        this.cameraAnim = null;
       }
     }
 

@@ -131,3 +131,107 @@ export function computeCameraPositionForDirection(
 
   return [target[0] + dx * distance, target[1] + dy * distance, target[2] + dz * distance];
 }
+
+/**
+ * 視点遷移アニメーション用の 3 次イーズアウト関数（`0..1` にクランプ）。
+ *
+ * @param t 正規化経過時間（`0.0`〜`1.0`）
+ * @returns イージング適用後の補間係数
+ */
+export function easeOutCubic(t: number): number {
+  const clamped = Math.max(0, Math.min(1, t));
+  const inv = 1 - clamped;
+  return 1 - inv * inv * inv;
+}
+
+/**
+ * 2 つのカメラ軌道状態（位置・注視点）を球面補間（SLERP）で滑らかに補間する。
+ *
+ * 直線補間と異なり、180° 反転（例: `前` → `後`）でもカメラがモデル内部を貫通せず、
+ * 一定の軌道半径を保って外周を回り込む。
+ *
+ * @param startPos 開始カメラ座標
+ * @param endPos 終了カメラ座標
+ * @param startTarget 開始注視点
+ * @param endTarget 終了注視点
+ * @param t 正規化経過時間（`0.0`〜`1.0`）
+ * @returns 補間後のカメラ座標と注視点
+ */
+export function interpolateCameraOrbit(
+  startPos: readonly [number, number, number],
+  endPos: readonly [number, number, number],
+  startTarget: readonly [number, number, number],
+  endTarget: readonly [number, number, number],
+  t: number,
+): { position: [number, number, number]; target: [number, number, number] } {
+  const k = easeOutCubic(t);
+  const target: [number, number, number] = [
+    startTarget[0] + (endTarget[0] - startTarget[0]) * k,
+    startTarget[1] + (endTarget[1] - startTarget[1]) * k,
+    startTarget[2] + (endTarget[2] - startTarget[2]) * k,
+  ];
+
+  const o0: [number, number, number] = [
+    startPos[0] - startTarget[0],
+    startPos[1] - startTarget[1],
+    startPos[2] - startTarget[2],
+  ];
+  const o1: [number, number, number] = [
+    endPos[0] - endTarget[0],
+    endPos[1] - endTarget[1],
+    endPos[2] - endTarget[2],
+  ];
+  const r0 = Math.hypot(o0[0], o0[1], o0[2]);
+  const r1 = Math.hypot(o1[0], o1[1], o1[2]);
+  const r = r0 + (r1 - r0) * k;
+
+  if (r0 < 1e-9 || r1 < 1e-9) {
+    return {
+      position: [
+        startPos[0] + (endPos[0] - startPos[0]) * k,
+        startPos[1] + (endPos[1] - startPos[1]) * k,
+        startPos[2] + (endPos[2] - startPos[2]) * k,
+      ],
+      target,
+    };
+  }
+
+  const u0: [number, number, number] = [o0[0] / r0, o0[1] / r0, o0[2] / r0];
+  const u1: [number, number, number] = [o1[0] / r1, o1[1] / r1, o1[2] / r1];
+  const dot = Math.max(-1, Math.min(1, u0[0] * u1[0] + u0[1] * u1[1] + u0[2] * u1[2]));
+
+  let dir: [number, number, number];
+  if (dot > 0.9999) {
+    dir = [u0[0] + (u1[0] - u0[0]) * k, u0[1] + (u1[1] - u0[1]) * k, u0[2] + (u1[2] - u0[2]) * k];
+  } else if (dot < -0.9999) {
+    // 180° 反転時は Z-up と直交する水平軸（または X 軸）経由で外周を回り込む
+    const ref: [number, number, number] = Math.abs(u0[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0];
+    let ax = u0[1] * ref[2] - u0[2] * ref[1];
+    let ay = u0[2] * ref[0] - u0[0] * ref[2];
+    let az = u0[0] * ref[1] - u0[1] * ref[0];
+    const aLen = Math.hypot(ax, ay, az) || 1;
+    ax /= aLen;
+    ay /= aLen;
+    az /= aLen;
+    const angle = Math.PI * k;
+    const c = Math.cos(angle);
+    const s = Math.sin(angle);
+    dir = [u0[0] * c + ax * s, u0[1] * c + ay * s, u0[2] * c + az * s];
+  } else {
+    const theta = Math.acos(dot);
+    const sinTheta = Math.sin(theta);
+    const w0 = Math.sin((1 - k) * theta) / sinTheta;
+    const w1 = Math.sin(k * theta) / sinTheta;
+    dir = [u0[0] * w0 + u1[0] * w1, u0[1] * w0 + u1[1] * w1, u0[2] * w0 + u1[2] * w1];
+  }
+
+  const dLen = Math.hypot(dir[0], dir[1], dir[2]) || 1;
+  return {
+    position: [
+      target[0] + (dir[0] / dLen) * r,
+      target[1] + (dir[1] / dLen) * r,
+      target[2] + (dir[2] / dLen) * r,
+    ],
+    target,
+  };
+}

@@ -120,9 +120,7 @@ fn main() -> cadelta_core::error::Result<()> {
 ## ステップ 4：Web 3D ビューアで視覚確認する
 
 ```bash
-$ cd viewer
-$ npm install
-$ npm run dev
+$ just viewer-dev
 ```
 
-ブラウザでビューアを開き、生成された `cadelta_out/` の 4 ファイル（`diff_manifest.json`・`diff_result.glb`・`edges.bin`・`edges.json`）を読み込むと、面ごとの色分け・B-Rep エッジ重畳・断面クリッピング・面クリック時の偏差表示を確認できます。
+ブラウザでビューアを開き、上部ツールバーの **「フォルダを開く」**（またはドラッグ＆ドロップ）から `cadelta_out/` を読み込むと、面ごとの色分け・B-Rep 稜線・断面スライス・面クリック時の偏差表示を確認できます。詳しい画面の見方とマウス操作は {doc}`../how-to/viewer-and-workflow` を参照してください。

@@ -298,10 +298,13 @@ def main() -> int:
         finally:
             cdp.close()
     finally:
-        proc.terminate()
-        srv.terminate()
-        proc.wait(timeout=5)
-        srv.wait(timeout=5)
+        for child in (proc, srv):
+            child.terminate()
+            try:
+                child.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.wait(timeout=5)
 
     return 0
 

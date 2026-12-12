@@ -82,24 +82,26 @@ rustdoc-open:
 # Sphinx 用 Python 仮想環境（.venv-docs）を作成して依存を導入
 [unix]
 docs-setup:
-    python3 -m venv .venv-docs
-    .venv-docs/bin/pip install --upgrade pip
-    .venv-docs/bin/pip install -r docs/requirements.txt
+    if [ ! -x .venv-docs/bin/python ]; then python3 -m venv .venv-docs; fi
+    .venv-docs/bin/python -m pip install --upgrade pip
+    .venv-docs/bin/python -m pip install -r docs/requirements.txt
 
 [windows]
 docs-setup:
-    python -m venv .venv-docs
-    .venv-docs\Scripts\python.exe -m pip install --upgrade pip
-    .venv-docs\Scripts\python.exe -m pip install -r docs/requirements.txt
+    if (-not (Test-Path .venv-docs\Scripts\python.exe)) { python -m venv .venv-docs }
+    & .venv-docs\Scripts\python.exe -m pip install --upgrade pip
+    & .venv-docs\Scripts\python.exe -m pip install -r docs/requirements.txt
 
-# Sphinx 日本語ドキュメントをビルド（警告をエラー扱い）
+# Sphinx 日本語ドキュメントをビルド（未導入なら自動で .venv-docs を構築・警告をエラー扱い）
 [unix]
 docs:
+    if [ ! -x .venv-docs/bin/sphinx-build ] && ! command -v sphinx-build >/dev/null 2>&1; then just docs-setup; fi
     if [ -x .venv-docs/bin/sphinx-build ]; then .venv-docs/bin/sphinx-build -W --keep-going -b html -c docs docs/ja out/docs/html/ja; else sphinx-build -W --keep-going -b html -c docs docs/ja out/docs/html/ja; fi
 
 [windows]
 docs:
-    if (Test-Path .venv-docs\Scripts\sphinx-build.exe) { .venv-docs\Scripts\sphinx-build.exe -W --keep-going -b html -c docs docs/ja out/docs/html/ja } else { sphinx-build -W --keep-going -b html -c docs docs/ja out/docs/html/ja }
+    if (-not (Test-Path .venv-docs\Scripts\sphinx-build.exe) -and -not (Get-Command sphinx-build -ErrorAction SilentlyContinue)) { just docs-setup }
+    if (Test-Path .venv-docs\Scripts\sphinx-build.exe) { & .venv-docs\Scripts\sphinx-build.exe -W --keep-going -b html -c docs docs/ja out/docs/html/ja } else { sphinx-build -W --keep-going -b html -c docs docs/ja out/docs/html/ja }
 
 # Sphinx ドキュメントをビルドしてローカル HTTP サーバ（http://127.0.0.1:8000）で配信
 [unix]
@@ -118,12 +120,20 @@ docs-serve port="8000": docs
 viewer-install:
     npm --prefix viewer ci
 
-# ビューア開発サーバを起動（HMR 対応）
-viewer-dev:
+[unix]
+_viewer-ensure-deps:
+    if [ ! -d viewer/node_modules ]; then npm --prefix viewer ci; fi
+
+[windows]
+_viewer-ensure-deps:
+    if (-not (Test-Path viewer\node_modules)) { npm --prefix viewer ci }
+
+# ビューア開発サーバを起動（HMR 対応・初回は自動で npm ci）
+viewer-dev: _viewer-ensure-deps
     npm --prefix viewer run dev
 
 # ビューアを本番ビルド（viewer/dist/）
-viewer-build:
+viewer-build: _viewer-ensure-deps
     npm --prefix viewer run build
 
 # ビューア本番ビルドをローカルプレビュー配信
@@ -131,19 +141,19 @@ viewer-preview: viewer-build
     npm --prefix viewer run preview
 
 # ビューアコードを自動フォーマット（Oxfmt）
-viewer-fmt:
+viewer-fmt: _viewer-ensure-deps
     npm --prefix viewer run fmt
 
 # ビューアフォーマット検証（Oxfmt）
-viewer-fmt-check:
+viewer-fmt-check: _viewer-ensure-deps
     npm --prefix viewer run fmt:check
 
 # ビューア静的解析（Oxlint）
-viewer-lint:
+viewer-lint: _viewer-ensure-deps
     npm --prefix viewer run lint
 
 # ビューア TypeScript 型チェック（tsc --noEmit）
-viewer-typecheck:
+viewer-typecheck: _viewer-ensure-deps
     npm --prefix viewer run check
 
 alias viewer-check := viewer-gate

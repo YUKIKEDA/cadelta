@@ -47,6 +47,7 @@ just docs-gate      # Sphinx HTML 警告ゼロビルド（= just docs）
 just docs-setup     # .venv-docs 作成＋Sphinx 依存インストール
 just docs           # Sphinx 日本語ガイドを out/docs/html/ja へ生成
 just docs-serve     # Sphinx ビルド後に http://127.0.0.1:8000 で配信
+just docs-screenshots # 実ビューアから docs/ja/_images/ を自動再撮影
 just rustdoc        # Rustdoc API リファレンス生成（alias: just doc）
 just rustdoc-open   # Rustdoc を生成してブラウザで開く
 
@@ -67,6 +68,7 @@ just gen-samples    # fixtures/ からビューア内蔵サンプルを再生成
 | `fixtures/` | 統合テスト・サンプル生成用の ISO-10303-21 STEP ファイル（4 ペア / 8 ファイル） |
 | `viewer/` | Svelte 5 + TypeScript + Three.js 3D 差分ビューア（Oxlint + Oxfmt） |
 | `docs/` | 日本語 Diátaxis ドキュメント（Sphinx + Furo + MyST） |
+| `scripts/` | ドキュメント用 GUI スクリーンショット自動撮影スクリプト |
 | `.github/workflows/` | CI 品質ゲート（`ci.yml`） |
 
 ## ライセンス

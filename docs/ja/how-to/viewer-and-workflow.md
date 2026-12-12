@@ -76,5 +76,6 @@ CAD の標準慣習である **Z-up 座標系** に合わせてカメラ操作�
 ```bash
 $ just viewer-install  # 依存パッケージのインストール（VS Code の型解決にも必要）
 $ just viewer-gate     # Oxfmt + Oxlint + tsc --noEmit + Vite 本番ビルド
-$ just gen-samples     # fixtures/ の STEP から内蔵サンプルを再生成
+$ just gen-samples       # fixtures/ の STEP から内蔵サンプルを再生成
+$ just docs-screenshots  # 実ビューアから本ガイド用の画面画像を自動再撮影
 ```

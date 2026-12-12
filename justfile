@@ -103,6 +103,15 @@ docs:
     if (-not (Test-Path .venv-docs\Scripts\sphinx-build.exe) -and -not (Get-Command sphinx-build -ErrorAction SilentlyContinue)) { just docs-setup }
     if (Test-Path .venv-docs\Scripts\sphinx-build.exe) { & .venv-docs\Scripts\sphinx-build.exe -W --keep-going -b html -c docs docs/ja out/docs/html/ja } else { sphinx-build -W --keep-going -b html -c docs docs/ja out/docs/html/ja }
 
+# 実ビューアをヘッドレスブラウザで撮影し docs/ja/_images/ を再生成
+[unix]
+docs-screenshots: viewer-build
+    python3 scripts/capture_docs_screenshots.py
+
+[windows]
+docs-screenshots: viewer-build
+    python scripts/capture_docs_screenshots.py
+
 # Sphinx ドキュメントをビルドしてローカル HTTP サーバ（http://127.0.0.1:8000）で配信
 [unix]
 docs-serve port="8000": docs

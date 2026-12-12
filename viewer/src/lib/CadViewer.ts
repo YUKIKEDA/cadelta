@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import type {
+  CameraPreset,
   DiffManifest,
   DiffStatus,
   EdgesMetadata,
@@ -26,7 +26,7 @@ interface PickableMeshRecord {
 }
 
 const STATUS_COLORS: Record<DiffStatus, THREE.Color> = {
-  Unchanged: new THREE.Color(0x94a3b8),
+  Unchanged: new THREE.Color(0xcbd5e1),
   TrimModified: new THREE.Color(0x38bdf8),
   Modified: new THREE.Color(0xf59e0b),
   Added: new THREE.Color(0x22c55e),
@@ -37,13 +37,6 @@ export interface CadViewerCallbacks {
   onFaceSelected?: (face: FaceDiff | null) => void;
 }
 
-/**
- * Pure vanilla Three.js CAD diff viewer (completely decoupled from any UI framework).
- * - Preserves part-level GLB meshes + O(log F) binary search triangle-range -> face_id picking
- * - Overlay & synchronized Side-by-Side modes (single WebGL context via scissor viewport)
- * - XYZ Section Plane clipping
- * - Clean B-Rep edges (edges.bin) with dynamic interaction downgrade for high FPS
- */
 function disposeGroup(g: THREE.Group): void {
   while (g.children.length > 0) {
     const obj = g.children[0] as THREE.Mesh | THREE.LineSegments;
@@ -57,6 +50,13 @@ function disposeGroup(g: THREE.Group): void {
   }
 }
 
+/**
+ * Pure vanilla Three.js CAD diff viewer (decoupled from any UI framework).
+ * - Z-up CAD OrbitControls with screen-space panning & cursor-centered zoom
+ * - Part-level merged GLB meshes + O(log F) binary search face picking
+ * - Overlay & synchronized Side-by-Side modes
+ * - XYZ Section Plane clipping & B-Rep edge overlay
+ */
 export class CadViewer {
   private container: HTMLElement;
   private renderer: THREE.WebGLRenderer;
@@ -80,12 +80,11 @@ export class CadViewer {
 
   private viewMode: ViewMode = 'overlay';
   private showEdges = true;
-  private isInteracting = false;
-  private dynamicDowngrade = true;
+  private unchangedOpacity = 0.35;
 
-  private clippingPlane = new THREE.Plane(new THREE.Vector3(-1, 0, 0), 1e6);
+  private clippingPlane = new THREE.Plane(new THREE.Vector3(-1, 0, 0), 1e9);
   private sectionAxis: SectionAxis = 'none';
-  private sectionRatio = 1.0;
+  private sectionRatio = 0.5;
 
   private animTargetPos: THREE.Vector3 | null = null;
   private animTargetLook: THREE.Vector3 | null = null;
@@ -112,26 +111,26 @@ export class CadViewer {
     const h = Math.max(container.clientHeight, 1);
     this.renderer.setSize(w, h);
 
-    this.camera = new THREE.PerspectiveCamera(40, w / h, 0.1, 100000);
-    this.camera.position.set(160, 140, 140);
+    this.camera = new THREE.PerspectiveCamera(38, w / h, 0.1, 100000);
+    // CRITICAL: Set CAD Z-up BEFORE constructing OrbitControls so its internal
+    // up-axis quaternion matches Z-up instead of twisting around Y-up.
+    this.camera.up.set(0, 0, 1);
+    this.camera.position.set(160, -160, 140);
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
-    this.controls.dampingFactor = 0.08;
+    this.controls.dampingFactor = 0.12;
+    this.controls.screenSpacePanning = true;
+    this.controls.rotateSpeed = 0.85;
+    this.controls.panSpeed = 0.9;
+    this.controls.zoomSpeed = 1.1;
+    this.controls.zoomToCursor = true;
+    this.controls.minDistance = 2;
+    this.controls.maxDistance = 50000;
 
-    // Dynamic interaction downgrade: temporarily hide heavy B-Rep edges while orbiting/zooming
     this.controls.addEventListener('start', () => {
-      this.isInteracting = true;
       this.animTargetPos = null;
       this.animTargetLook = null;
-      if (this.dynamicDowngrade) {
-        this.edgesOldGroup.visible = false;
-        this.edgesNewGroup.visible = false;
-      }
-    });
-    this.controls.addEventListener('end', () => {
-      this.isInteracting = false;
-      this.updateEdgeVisibility();
     });
 
     this.setupLighting(this.sceneOld);
@@ -156,13 +155,13 @@ export class CadViewer {
   }
 
   private setupLighting(scene: THREE.Scene): void {
-    const hemi = new THREE.HemisphereLight(0xf8fafc, 0x334155, 0.9);
+    const hemi = new THREE.HemisphereLight(0xf8fafc, 0x334155, 1.0);
     scene.add(hemi);
-    const dir1 = new THREE.DirectionalLight(0xffffff, 1.15);
-    dir1.position.set(200, 300, 250);
+    const dir1 = new THREE.DirectionalLight(0xffffff, 1.2);
+    dir1.position.set(220, -240, 320);
     scene.add(dir1);
-    const dir2 = new THREE.DirectionalLight(0x93c5fd, 0.55);
-    dir2.position.set(-200, -150, -180);
+    const dir2 = new THREE.DirectionalLight(0xbfdbfe, 0.65);
+    dir2.position.set(-220, 200, -180);
     scene.add(dir2);
   }
 
@@ -170,7 +169,7 @@ export class CadViewer {
     const cleanBase = baseUrl.replace(/\/+$/, '');
     const manifestRes = await fetch(`${cleanBase}/diff_manifest.json`);
     if (!manifestRes.ok) {
-      throw new Error(`Failed to fetch diff_manifest.json (${manifestRes.status})`);
+      throw new Error(`diff_manifest.json の読み込みに失敗しました (${manifestRes.status})`);
     }
     const manifest: DiffManifest = await manifestRes.json();
 
@@ -184,6 +183,45 @@ export class CadViewer {
     return manifest;
   }
 
+  /**
+   * Load local diff output folder selected via file picker or drag-and-drop.
+   */
+  public async loadFromFiles(files: FileList | File[]): Promise<DiffManifest> {
+    const fileList = Array.from(files);
+    const findByName = (name: string): File | undefined =>
+      fileList.find((f) => f.name.toLowerCase() === name.toLowerCase());
+
+    const manifestFile = findByName('diff_manifest.json');
+    if (!manifestFile) {
+      throw new Error(
+        'diff_manifest.json が見つかりません。cadelta diff の出力フォルダ（diff_manifest.json / diff_result.glb 等）を選択してください。',
+      );
+    }
+
+    const manifest: DiffManifest = JSON.parse(await manifestFile.text());
+    const glbFile = findByName(manifest.glb_file);
+    if (!glbFile) {
+      throw new Error(`GLB ファイル (${manifest.glb_file}) が見つかりません。`);
+    }
+
+    const edgesJsonFile = manifest.edges_json_file ? findByName(manifest.edges_json_file) : undefined;
+    const edgesBinFile = manifest.edges_bin_file ? findByName(manifest.edges_bin_file) : undefined;
+
+    const glbUrl = URL.createObjectURL(glbFile);
+    const edgesJsonUrl = edgesJsonFile ? URL.createObjectURL(edgesJsonFile) : null;
+    const edgesBinUrl = edgesBinFile ? URL.createObjectURL(edgesBinFile) : null;
+
+    try {
+      await this.loadAssets(manifest, glbUrl, edgesJsonUrl, edgesBinUrl);
+    } finally {
+      URL.revokeObjectURL(glbUrl);
+      if (edgesJsonUrl) URL.revokeObjectURL(edgesJsonUrl);
+      if (edgesBinUrl) URL.revokeObjectURL(edgesBinUrl);
+    }
+
+    return manifest;
+  }
+
   public async loadAssets(
     manifest: DiffManifest,
     glbUrl: string,
@@ -194,28 +232,23 @@ export class CadViewer {
     this.manifest = manifest;
 
     const loader = new GLTFLoader();
-    const draco = new DRACOLoader();
-    draco.setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.7/');
-    loader.setDRACOLoader(draco);
-
     const gltf = await loader.loadAsync(glbUrl);
-    draco.dispose();
 
-    // Index faces by mesh node name from manifest
+    // Index faces by GLB node name from manifest (old_node_name / new_node_name)
     const nodeFacesMap = new Map<
       string,
       { part: PartDiff; side: 'old' | 'new'; faces: FaceDiff[] }
     >();
     for (const part of manifest.parts) {
-      if (part.old_mesh_node) {
-        nodeFacesMap.set(part.old_mesh_node, {
+      if (part.old_node_name) {
+        nodeFacesMap.set(part.old_node_name, {
           part,
           side: 'old',
           faces: part.faces.filter((f) => f.side === 'old'),
         });
       }
-      if (part.new_mesh_node) {
-        nodeFacesMap.set(part.new_mesh_node, {
+      if (part.new_node_name) {
+        nodeFacesMap.set(part.new_node_name, {
           part,
           side: 'new',
           faces: part.faces.filter((f) => f.side === 'new'),
@@ -223,12 +256,10 @@ export class CadViewer {
       }
     }
 
-    // Traverse GLTF scene and build colored, pickable meshes for old and new groups
     gltf.scene.updateMatrixWorld(true);
     gltf.scene.traverse((obj) => {
       if (!(obj instanceof THREE.Mesh)) return;
 
-      // Resolve OCCT XCAF node name (may sit on mesh or immediate parent)
       const nodeName = this.resolveNodeName(obj, nodeFacesMap);
       const side: 'old' | 'new' = nodeName.startsWith('old_') ? 'old' : 'new';
       const entryInfo = nodeFacesMap.get(nodeName);
@@ -242,15 +273,13 @@ export class CadViewer {
       const triCount = Math.floor(posAttr.count / 3);
       const colors = new Float32Array(posAttr.count * 3);
 
-      // Default neutral color
-      const defaultCol = side === 'old' ? new THREE.Color(0x64748b) : STATUS_COLORS.Unchanged;
+      const defaultCol = side === 'old' ? new THREE.Color(0x94a3b8) : STATUS_COLORS.Unchanged;
       for (let i = 0; i < posAttr.count; ++i) {
         colors[i * 3] = defaultCol.r;
         colors[i * 3 + 1] = defaultCol.g;
         colors[i * 3 + 2] = defaultCol.b;
       }
 
-      // Paint triangles by FaceDiff status and build sorted face_ranges for O(log F) picking
       const ranges: FaceRangeEntry[] = [];
       let hasChangedFace = false;
       for (const f of faces) {
@@ -273,16 +302,18 @@ export class CadViewer {
       ranges.sort((a, b) => a.start - b.start);
       nonIndexed.setAttribute('color', new THREE.BufferAttribute(colors, 3));
 
-      // In Overlay mode, unchanged/old parts are rendered translucent; changed parts opaque
-      const isTranslucent = side === 'old' ? !hasChangedFace : !hasChangedFace;
+      const isTranslucent = !hasChangedFace;
       const mat = new THREE.MeshStandardMaterial({
         vertexColors: true,
-        roughness: 0.42,
-        metalness: 0.15,
+        roughness: 0.45,
+        metalness: 0.1,
         side: THREE.DoubleSide,
         transparent: isTranslucent,
-        opacity: isTranslucent ? 0.28 : 0.96,
+        opacity: isTranslucent ? this.unchangedOpacity : 0.98,
         depthWrite: !isTranslucent,
+        polygonOffset: true,
+        polygonOffsetFactor: 1,
+        polygonOffsetUnits: 1,
         clippingPlanes: [this.clippingPlane],
         clipShadows: true,
       });
@@ -304,14 +335,13 @@ export class CadViewer {
       }
     });
 
-    // Load clean B-Rep edges (edges.bin + edges.json)
     if (edgesJsonUrl && edgesBinUrl) {
       await this.loadBRepEdges(edgesJsonUrl, edgesBinUrl);
     }
 
     this.applyViewMode();
     this.updateSectionPlane();
-    this.fitCameraToScene();
+    this.fitCameraToScene('iso');
   }
 
   private resolveNodeName(obj: THREE.Object3D, map: Map<string, unknown>): string {
@@ -334,15 +364,15 @@ export class CadViewer {
     const buf = await binRes.arrayBuffer();
 
     const oldMat = new THREE.LineBasicMaterial({
-      color: 0x475569,
+      color: 0x64748b,
       transparent: true,
-      opacity: 0.45,
+      opacity: 0.5,
       clippingPlanes: [this.clippingPlane],
     });
     const newMat = new THREE.LineBasicMaterial({
       color: 0xe2e8f0,
       transparent: true,
-      opacity: 0.65,
+      opacity: 0.55,
       clippingPlanes: [this.clippingPlane],
     });
 
@@ -371,9 +401,9 @@ export class CadViewer {
     this.updateEdgeVisibility();
   }
 
-  public setDynamicDowngrade(enabled: boolean): void {
-    this.dynamicDowngrade = enabled;
-    this.updateEdgeVisibility();
+  public setUnchangedOpacity(opacity: number): void {
+    this.unchangedOpacity = Math.max(0, Math.min(1, opacity));
+    this.applyViewMode();
   }
 
   public setSection(axis: SectionAxis, ratio: number): void {
@@ -383,13 +413,11 @@ export class CadViewer {
   }
 
   private updateEdgeVisibility(): void {
-    const vis = this.showEdges && (!this.dynamicDowngrade || !this.isInteracting);
-    this.edgesOldGroup.visible = vis && this.viewMode === 'side-by-side';
-    this.edgesNewGroup.visible = vis;
+    this.edgesOldGroup.visible = this.showEdges && this.viewMode === 'side-by-side';
+    this.edgesNewGroup.visible = this.showEdges;
   }
 
   private applyViewMode(): void {
-    // In overlay mode, merge oldGroup into sceneNew so both old (removed) and new render together
     if (this.viewMode === 'overlay') {
       this.sceneOld.remove(this.oldGroup);
       this.sceneNew.add(this.oldGroup);
@@ -397,19 +425,24 @@ export class CadViewer {
         const mat = rec.mesh.material as THREE.MeshStandardMaterial;
         const hasChanged = Boolean(rec.mesh.userData.hasChangedFace);
         if (rec.side === 'old') {
-          rec.mesh.visible = hasChanged; // only show removed/changed old faces in overlay
-          mat.transparent = !hasChanged;
-          mat.opacity = hasChanged ? 0.92 : 0.15;
-          mat.depthWrite = hasChanged;
-        } else {
+          rec.mesh.visible = hasChanged;
+          mat.transparent = false;
+          mat.opacity = 0.96;
+          mat.depthWrite = true;
+        } else if (hasChanged) {
           rec.mesh.visible = true;
-          mat.transparent = !hasChanged;
-          mat.opacity = hasChanged ? 0.96 : 0.26;
-          mat.depthWrite = hasChanged;
+          mat.transparent = false;
+          mat.opacity = 0.98;
+          mat.depthWrite = true;
+        } else {
+          rec.mesh.visible = this.unchangedOpacity > 0.01;
+          mat.transparent = this.unchangedOpacity < 0.99;
+          mat.opacity = this.unchangedOpacity;
+          mat.depthWrite = this.unchangedOpacity >= 0.99;
         }
+        mat.needsUpdate = true;
       }
     } else {
-      // Side-by-side: old in sceneOld (left viewport), new in sceneNew (right viewport)
       this.sceneNew.remove(this.oldGroup);
       this.sceneOld.add(this.oldGroup);
       for (const rec of this.pickables) {
@@ -418,6 +451,7 @@ export class CadViewer {
         mat.transparent = false;
         mat.opacity = 1.0;
         mat.depthWrite = true;
+        mat.needsUpdate = true;
       }
     }
     this.updateEdgeVisibility();
@@ -438,14 +472,9 @@ export class CadViewer {
   }
 
   public highlightAndFocusFace(faceId: string | null, focusCamera = true): void {
-    while (this.highlightGroup.children.length > 0) {
-      const child = this.highlightGroup.children[0] as THREE.Mesh;
-      child.geometry.dispose();
-      (child.material as THREE.Material).dispose();
-      this.highlightGroup.remove(child);
-    }
-
+    disposeGroup(this.highlightGroup);
     if (!faceId) return;
+
     const found = this.faceIndexById.get(faceId);
     if (!found) return;
 
@@ -468,7 +497,7 @@ export class CadViewer {
       const mat = new THREE.MeshBasicMaterial({
         color: 0xffffff,
         transparent: true,
-        opacity: 0.45,
+        opacity: 0.42,
         side: THREE.DoubleSide,
         depthTest: false,
       });
@@ -478,25 +507,47 @@ export class CadViewer {
     if (focusCamera) {
       const f = entry.face;
       const c = new THREE.Vector3(...f.centroid);
-      const n = new THREE.Vector3(...f.normal).normalize();
-      if (n.lengthSq() < 0.1) n.set(0, 0, 1);
+      const n = new THREE.Vector3(...f.normal);
+      if (n.lengthSq() < 0.01) {
+        n.set(0.6, -0.7, 0.5).normalize();
+      } else {
+        n.normalize();
+      }
       const diag = new THREE.Vector3(...f.bbox.max).distanceTo(new THREE.Vector3(...f.bbox.min));
-      const dist = Math.max(25, diag * 2.4);
+      const dist = Math.max(35, diag * 2.2);
       this.animTargetLook = c;
       this.animTargetPos = c.clone().addScaledVector(n, dist);
     }
   }
 
-  public fitCameraToScene(): void {
+  public fitCameraToScene(preset: CameraPreset = 'iso'): void {
     if (!this.manifest) return;
     const min = new THREE.Vector3(...this.manifest.scene_bbox.min);
     const max = new THREE.Vector3(...this.manifest.scene_bbox.max);
     const center = min.clone().add(max).multiplyScalar(0.5);
     const diag = Math.max(10, min.distanceTo(max));
 
+    let offset: THREE.Vector3;
+    switch (preset) {
+      case 'front':
+        offset = new THREE.Vector3(0, -diag * 1.5, 0);
+        break;
+      case 'top':
+        offset = new THREE.Vector3(0, -diag * 0.01, diag * 1.6);
+        break;
+      case 'right':
+        offset = new THREE.Vector3(diag * 1.5, 0, 0);
+        break;
+      case 'iso':
+      default:
+        offset = new THREE.Vector3(diag * 0.95, -diag * 1.1, diag * 0.85);
+        break;
+    }
+
+    this.animTargetPos = null;
+    this.animTargetLook = null;
     this.controls.target.copy(center);
-    this.camera.position.copy(center).add(new THREE.Vector3(diag * 0.9, -diag * 1.1, diag * 0.85));
-    this.camera.up.set(0, 0, 1); // CAD Z-up convention
+    this.camera.position.copy(center).add(offset);
     this.controls.update();
   }
 
@@ -505,7 +556,7 @@ export class CadViewer {
   };
 
   private onPointerUp = (ev: PointerEvent): void => {
-    // Ignore drag gestures
+    if (ev.button !== 0) return;
     if (Math.hypot(ev.clientX - this.pointerDownPos.x, ev.clientY - this.pointerDownPos.y) > 4) {
       return;
     }
@@ -548,7 +599,6 @@ export class CadViewer {
     const rec = this.pickables.find((r) => r.mesh === hit.object);
     if (!rec) return;
 
-    // O(log F) binary search on triangle_start..end
     const face = this.binarySearchFace(rec.ranges, faceIdx);
     if (face) {
       this.highlightAndFocusFace(face.face_id, false);
@@ -591,8 +641,8 @@ export class CadViewer {
     this.rafId = requestAnimationFrame(this.animate);
 
     if (this.animTargetPos && this.animTargetLook) {
-      this.camera.position.lerp(this.animTargetPos, 0.12);
-      this.controls.target.lerp(this.animTargetLook, 0.12);
+      this.camera.position.lerp(this.animTargetPos, 0.14);
+      this.controls.target.lerp(this.animTargetLook, 0.14);
       if (
         this.camera.position.distanceTo(this.animTargetPos) < 0.25 &&
         this.controls.target.distanceTo(this.animTargetLook) < 0.25
@@ -620,12 +670,10 @@ export class CadViewer {
       this.camera.updateProjectionMatrix();
       this.renderer.setScissorTest(true);
 
-      // Left viewport: Old model
       this.renderer.setViewport(0, 0, half, h);
       this.renderer.setScissor(0, 0, half, h);
       this.renderer.render(this.sceneOld, this.camera);
 
-      // Right viewport: New model (synchronized camera)
       this.renderer.setViewport(half, 0, w - half, h);
       this.renderer.setScissor(half, 0, w - half, h);
       this.renderer.render(this.sceneNew, this.camera);

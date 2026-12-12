@@ -4,6 +4,8 @@ export type ViewMode = 'overlay' | 'side-by-side';
 
 export type SectionAxis = 'none' | 'x' | 'y' | 'z';
 
+export type CameraPreset = 'iso' | 'front' | 'top' | 'right';
+
 export interface BoundingBox {
   min: [number, number, number];
   max: [number, number, number];
@@ -30,18 +32,9 @@ export interface FaceDiff {
 
 export interface PartDiff {
   part_id: string;
-  name: string;
-  prototype_id: string;
-  side: 'matched' | 'added' | 'removed';
-  old_mesh_node: string;
-  new_mesh_node: string;
-  old_volume_mm3: number;
-  new_volume_mm3: number;
-  old_area_mm2: number;
-  new_area_mm2: number;
-  old_face_count: number;
-  new_face_count: number;
-  reused_from_instance_cache: boolean;
+  part_name: string;
+  old_node_name: string;
+  new_node_name: string;
   faces: FaceDiff[];
 }
 
@@ -59,6 +52,7 @@ export interface DiffManifest {
     initial_rmse_mm: number;
     final_rmse_mm: number;
     icp_iterations: number;
+    transform_row_major?: number[];
   };
   summary: {
     total_parts: number;

@@ -1,20 +1,38 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { CadViewer } from './lib/CadViewer';
-  import type { DiffManifest, DiffStatus, FaceDiff, SectionAxis, ViewMode } from './lib/types';
+  import type {
+    CameraPreset,
+    DiffManifest,
+    DiffStatus,
+    FaceDiff,
+    SectionAxis,
+    ViewMode,
+  } from './lib/types';
 
   const ALL_STATUSES: DiffStatus[] = ['Added', 'Removed', 'Modified', 'TrimModified', 'Unchanged'];
 
+  const STATUS_META: Record<DiffStatus, { label: string; color: string }> = {
+    Added: { label: '追加', color: '#22c55e' },
+    Removed: { label: '削除', color: '#ef4444' },
+    Modified: { label: '形状変更', color: '#f59e0b' },
+    TrimModified: { label: 'トリム変更', color: '#38bdf8' },
+    Unchanged: { label: '変更なし', color: '#94a3b8' },
+  };
+
   let viewportEl: HTMLDivElement;
+  let folderInputEl: HTMLInputElement;
   let viewer: CadViewer | null = null;
 
   let manifest = $state<DiffManifest | null>(null);
-  let activeSample = $state<'asm' | 'plate'>('asm');
+  let activeSource = $state<'asm' | 'plate' | 'local'>('asm');
   let viewMode = $state<ViewMode>('overlay');
   let showEdges = $state(true);
+  let unchangedOpacity = $state(0.35);
   let sectionAxis = $state<SectionAxis>('none');
   let sectionRatio = $state(0.5);
   let selectedFaceId = $state<string | null>(null);
+  let isDraggingFiles = $state(false);
   let statusFilter = $state<Record<DiffStatus, boolean>>({
     Unchanged: false,
     TrimModified: true,
@@ -24,35 +42,65 @@
   });
   let loadError = $state<string | null>(null);
 
+  const statusCounts = $derived.by(() => {
+    const counts: Record<DiffStatus, number> = {
+      Added: 0,
+      Removed: 0,
+      Modified: 0,
+      TrimModified: 0,
+      Unchanged: 0,
+    };
+    if (!manifest) return counts;
+    counts.Added = manifest.summary.added_faces;
+    counts.Removed = manifest.summary.removed_faces;
+    counts.Modified = manifest.summary.modified_faces;
+    counts.TrimModified = manifest.summary.trim_modified_faces;
+    counts.Unchanged = manifest.summary.unchanged_faces;
+    return counts;
+  });
+
   const allFaces = $derived.by(() => {
     if (!manifest) return [] as Array<{ partName: string; face: FaceDiff }>;
     const list: Array<{ partName: string; face: FaceDiff }> = [];
     for (const part of manifest.parts) {
+      const label = part.part_name || part.part_id;
       for (const face of part.faces) {
         if (statusFilter[face.status]) {
-          list.push({ partName: part.name, face });
+          list.push({ partName: label, face });
         }
       }
     }
     return list;
   });
 
-  const selectedFace = $derived.by(() => {
+  const selectedEntry = $derived.by(() => {
     if (!manifest || !selectedFaceId) return null;
     for (const part of manifest.parts) {
       const f = part.faces.find((x) => x.face_id === selectedFaceId);
-      if (f) return f;
+      if (f) return { partName: part.part_name || part.part_id, face: f };
     }
     return null;
   });
 
   async function loadSample(name: 'asm' | 'plate') {
     if (!viewer) return;
-    activeSample = name;
+    activeSource = name;
     loadError = null;
     selectedFaceId = null;
     try {
       manifest = await viewer.loadFromBaseUrl(`/samples/${name}`);
+    } catch (err) {
+      loadError = err instanceof Error ? err.message : String(err);
+    }
+  }
+
+  async function loadLocalFiles(files: FileList | null) {
+    if (!viewer || !files || files.length === 0) return;
+    loadError = null;
+    selectedFaceId = null;
+    try {
+      manifest = await viewer.loadFromFiles(files);
+      activeSource = 'local';
     } catch (err) {
       loadError = err instanceof Error ? err.message : String(err);
     }
@@ -73,10 +121,36 @@
     viewer?.setShowEdges(showEdges);
   }
 
+  function updateUnchangedOpacity(val: number) {
+    unchangedOpacity = val;
+    viewer?.setUnchangedOpacity(val);
+  }
+
   function updateSection(axis: SectionAxis, ratio: number) {
     sectionAxis = axis;
     sectionRatio = ratio;
     viewer?.setSection(axis, ratio);
+  }
+
+  function applyPreset(preset: CameraPreset) {
+    viewer?.fitCameraToScene(preset);
+  }
+
+  function onDragOver(ev: DragEvent) {
+    ev.preventDefault();
+    isDraggingFiles = true;
+  }
+
+  function onDragLeave() {
+    isDraggingFiles = false;
+  }
+
+  async function onDrop(ev: DragEvent) {
+    ev.preventDefault();
+    isDraggingFiles = false;
+    if (ev.dataTransfer?.files?.length) {
+      await loadLocalFiles(ev.dataTransfer.files);
+    }
   }
 
   onMount(() => {
@@ -91,47 +165,70 @@
       viewer = null;
     };
   });
-
-  const badgeColors: Record<DiffStatus, string> = {
-    Unchanged: '#64748b',
-    TrimModified: '#0284c7',
-    Modified: '#d97706',
-    Added: '#16a34a',
-    Removed: '#dc2626',
-  };
 </script>
 
 <div class="layout">
   <header class="topbar">
     <div class="brand">
-      <strong>libcadelta</strong>
-      <span class="tag">3D CAD Diff Viewer</span>
+      <strong>cadelta</strong>
+      <span class="tag">3D CAD 差分ビューア</span>
     </div>
 
     <div class="controls">
-      <div class="btn-group">
-        <button class:active={activeSample === 'asm'} onclick={() => loadSample('asm')}>Assembly Sample</button>
-        <button class:active={activeSample === 'plate'} onclick={() => loadSample('plate')}>Plate Sample</button>
+      <div class="btn-group" title="内蔵サンプル切替">
+        <button class:active={activeSource === 'asm'} onclick={() => loadSample('asm')}>
+          アセンブリ例
+        </button>
+        <button class:active={activeSource === 'plate'} onclick={() => loadSample('plate')}>
+          プレート例
+        </button>
       </div>
 
-      <div class="btn-group">
-        <button class:active={viewMode === 'overlay'} onclick={() => setMode('overlay')}>Overlay</button>
-        <button class:active={viewMode === 'side-by-side'} onclick={() => setMode('side-by-side')}>Side-by-Side</button>
+      <button
+        class:active={activeSource === 'local'}
+        onclick={() => folderInputEl.click()}
+        title="cadelta diff の出力フォルダを開く"
+      >
+        フォルダを開く
+      </button>
+      <input
+        bind:this={folderInputEl}
+        type="file"
+        multiple
+        webkitdirectory
+        hidden
+        onchange={(e) => loadLocalFiles((e.target as HTMLInputElement).files)}
+      />
+
+      <div class="btn-group" title="表示モード切替">
+        <button class:active={viewMode === 'overlay'} onclick={() => setMode('overlay')}>
+          重ね合わせ
+        </button>
+        <button class:active={viewMode === 'side-by-side'} onclick={() => setMode('side-by-side')}>
+          左右比較
+        </button>
       </div>
 
-      <button class:active={showEdges} onclick={toggleEdges}>B-Rep Edges</button>
-      <button onclick={() => viewer?.fitCameraToScene()}>Reset View</button>
+      <div class="btn-group" title="標準視点プリセット">
+        <button onclick={() => applyPreset('iso')}>等角</button>
+        <button onclick={() => applyPreset('front')}>正面</button>
+        <button onclick={() => applyPreset('top')}>上面</button>
+        <button onclick={() => applyPreset('right')}>右</button>
+      </div>
+
+      <button class:active={showEdges} onclick={toggleEdges}>B-Rep 稜線</button>
 
       <div class="section-ctrl">
-        <span>Section:</span>
+        <span>断面:</span>
         <select
           value={sectionAxis}
-          onchange={(e) => updateSection((e.target as HTMLSelectElement).value as SectionAxis, sectionRatio)}
+          onchange={(e) =>
+            updateSection((e.target as HTMLSelectElement).value as SectionAxis, sectionRatio)}
         >
-          <option value="none">Off</option>
-          <option value="x">X</option>
-          <option value="y">Y</option>
-          <option value="z">Z</option>
+          <option value="none">オフ</option>
+          <option value="x">X 軸</option>
+          <option value="y">Y 軸</option>
+          <option value="z">Z 軸</option>
         </select>
         {#if sectionAxis !== 'none'}
           <input
@@ -140,7 +237,8 @@
             max="1"
             step="0.01"
             value={sectionRatio}
-            oninput={(e) => updateSection(sectionAxis, parseFloat((e.target as HTMLInputElement).value))}
+            oninput={(e) =>
+              updateSection(sectionAxis, parseFloat((e.target as HTMLInputElement).value))}
           />
         {/if}
       </div>
@@ -148,14 +246,46 @@
   </header>
 
   <main class="workspace">
-    <div class="viewport-wrap">
+    <div
+      class="viewport-wrap"
+      role="region"
+      aria-label="3D 差分ビューポート"
+      ondragover={onDragOver}
+      ondragleave={onDragLeave}
+      ondrop={onDrop}
+    >
       <div class="viewport" bind:this={viewportEl}></div>
+
       {#if viewMode === 'side-by-side'}
         <div class="split-labels">
-          <span>OLD MODEL</span>
-          <span>NEW MODEL</span>
+          <span>旧モデル (OLD)</span>
+          <span>新モデル (NEW)</span>
         </div>
       {/if}
+
+      <div class="hud-bottom">
+        <div class="legend">
+          {#each ALL_STATUSES as st (st)}
+            <span class="legend-item">
+              <i class="swatch" style={`background:${STATUS_META[st].color}`}></i>
+              {STATUS_META[st].label}
+            </span>
+          {/each}
+        </div>
+        <div class="mouse-help">
+          <span>左ドラッグ: 回転</span>
+          <span>右ドラッグ: 平行移動</span>
+          <span>ホイール: ズーム</span>
+          <span>クリック: 面選択</span>
+        </div>
+      </div>
+
+      {#if isDraggingFiles}
+        <div class="drop-overlay">
+          cadelta diff の出力ファイル（diff_manifest.json / diff_result.glb 等）をドロップ
+        </div>
+      {/if}
+
       {#if loadError}
         <div class="error-banner">{loadError}</div>
       {/if}
@@ -164,28 +294,53 @@
     <aside class="sidebar">
       {#if manifest}
         <section class="summary">
-          <h3>Summary ({manifest.summary.elapsed_ms.toFixed(1)} ms)</h3>
+          <h3>差分サマリー ({manifest.summary.elapsed_ms.toFixed(1)} ms)</h3>
           <div class="kpi-grid">
-            <div class="kpi"><span>Parts</span><strong>{manifest.summary.total_parts}</strong></div>
-            <div class="kpi"><span>Cache Hits</span><strong>{manifest.summary.instance_cache_hits}</strong></div>
-            <div class="kpi"><span>Max Dev</span><strong>{manifest.summary.max_deviation_mm.toFixed(3)} mm</strong></div>
+            <div class="kpi">
+              <span>パーツ数</span><strong>{manifest.summary.total_parts}</strong>
+            </div>
+            <div class="kpi">
+              <span>キャッシュ</span><strong>{manifest.summary.instance_cache_hits}</strong>
+            </div>
+            <div class="kpi">
+              <span>最大偏差</span>
+              <strong>{manifest.summary.max_deviation_mm.toFixed(3)} mm</strong>
+            </div>
           </div>
+
+          {#if viewMode === 'overlay'}
+            <div class="opacity-row">
+              <span>変更なし透過度 ({Math.round(unchangedOpacity * 100)}%)</span>
+              <input
+                type="range"
+                min="0"
+                max="1"
+                step="0.05"
+                value={unchangedOpacity}
+                oninput={(e) =>
+                  updateUnchangedOpacity(parseFloat((e.target as HTMLInputElement).value))}
+              />
+            </div>
+          {/if}
+
           <div class="filters">
             {#each ALL_STATUSES as st (st)}
-              <label class="chip" style={`border-color:${badgeColors[st]}`}>
+              <label class="chip" style={`border-color:${STATUS_META[st].color}`}>
                 <input
                   type="checkbox"
                   checked={statusFilter[st]}
                   onchange={() => (statusFilter[st] = !statusFilter[st])}
                 />
-                <span>{st}</span>
+                <i class="dot-sm" style={`background:${STATUS_META[st].color}`}></i>
+                <span>{STATUS_META[st].label}</span>
+                <strong class="cnt">{statusCounts[st]}</strong>
               </label>
             {/each}
           </div>
         </section>
 
         <section class="face-list">
-          <h3>Faces ({allFaces.length})</h3>
+          <h3>面一覧 ({allFaces.length} 件)</h3>
           <div class="rows">
             {#each allFaces as item (item.face.face_id)}
               <button
@@ -193,13 +348,14 @@
                 class:selected={selectedFaceId === item.face.face_id}
                 onclick={() => handleSelectFaceRow(item.face)}
               >
-                <span class="dot" style={`background:${badgeColors[item.face.status]}`}></span>
+                <span class="dot" style={`background:${STATUS_META[item.face.status].color}`}></span>
                 <div class="face-meta">
                   <div class="face-title">{item.partName} · {item.face.surface_type}</div>
                   <div class="face-sub">
-                    {item.face.status} · ΔArea {item.face.area_delta_mm2.toFixed(1)} mm²
-                    {#if item.face.max_deviation_mm > 0}
-                      · Dev {item.face.max_deviation_mm.toFixed(2)} mm
+                    {STATUS_META[item.face.status].label} · Δ面積
+                    {item.face.area_delta_mm2.toFixed(1)} mm²
+                    {#if item.face.max_deviation_mm > 0.0005}
+                      · 偏差 {item.face.max_deviation_mm.toFixed(2)} mm
                     {/if}
                   </div>
                 </div>
@@ -208,12 +364,21 @@
           </div>
         </section>
 
-        {#if selectedFace}
+        {#if selectedEntry}
           <section class="inspector">
-            <h4>Selected Face: {selectedFace.face_id}</h4>
-            <p>Status: <strong>{selectedFace.status}</strong> ({selectedFace.surface_type})</p>
-            <p>Area: {selectedFace.area_mm2.toFixed(2)} mm² (Δ {selectedFace.area_delta_mm2.toFixed(2)} mm²)</p>
-            <p>Triangles: [{selectedFace.triangle_start}..{selectedFace.triangle_start + selectedFace.triangle_count})</p>
+            <h4>選択中の面: {selectedEntry.partName} ({selectedEntry.face.face_id})</h4>
+            <p>
+              状態: <strong>{STATUS_META[selectedEntry.face.status].label}</strong>
+              ({selectedEntry.face.status} / {selectedEntry.face.surface_type})
+            </p>
+            <p>
+              面積: {selectedEntry.face.area_mm2.toFixed(2)} mm² (Δ
+              {selectedEntry.face.area_delta_mm2.toFixed(2)} mm²)
+            </p>
+            <p>
+              最大偏差: {selectedEntry.face.max_deviation_mm.toFixed(3)} mm / 平均偏差:
+              {selectedEntry.face.mean_deviation_mm.toFixed(3)} mm
+            </p>
           </section>
         {/if}
       {/if}
@@ -224,14 +389,15 @@
 <style>
   :global(body) {
     margin: 0;
-    font-family: Inter, system-ui, -apple-system, sans-serif;
+    font-family: Inter, system-ui, -apple-system, 'Segoe UI', 'Hiragino Sans', 'Yu Gothic UI', sans-serif;
     background: #0b1120;
     color: #e2e8f0;
   }
   .layout { display: flex; flex-direction: column; height: 100vh; }
   .topbar {
     display: flex; align-items: center; justify-content: space-between;
-    padding: 8px 14px; background: #111827; border-bottom: 1px solid #1f2937; gap: 12px;
+    padding: 8px 14px; background: #111827; border-bottom: 1px solid #1f2937; gap: 10px;
+    flex-wrap: wrap;
   }
   .brand { display: flex; align-items: center; gap: 8px; font-size: 15px; }
   .tag { font-size: 11px; padding: 2px 6px; border-radius: 4px; background: #1e293b; color: #38bdf8; }
@@ -241,7 +407,9 @@
     background: #1e293b; color: #e2e8f0; border: 1px solid #334155;
     padding: 5px 10px; font-size: 12px; cursor: pointer; border-radius: 5px;
   }
-  .btn-group button { border: none; border-radius: 0; }
+  button:hover { background: #273549; }
+  .btn-group button { border: none; border-radius: 0; border-right: 1px solid #334155; }
+  .btn-group button:last-child { border-right: none; }
   button.active { background: #2563eb; color: #fff; }
   .section-ctrl { display: flex; align-items: center; gap: 6px; font-size: 12px; }
   select { background: #1e293b; color: #e2e8f0; border: 1px solid #334155; border-radius: 4px; padding: 4px; }
@@ -252,23 +420,47 @@
     position: absolute; top: 10px; left: 0; right: 0; display: flex; justify-content: space-around;
     pointer-events: none; font-size: 12px; font-weight: 600; color: #cbd5e1;
   }
+  .hud-bottom {
+    position: absolute; bottom: 12px; left: 12px;
+    display: flex; flex-direction: column; gap: 6px;
+    background: rgba(15, 23, 42, 0.82); backdrop-filter: blur(6px);
+    border: 1px solid #334155; border-radius: 8px; padding: 8px 12px;
+    pointer-events: none; font-size: 11px; color: #cbd5e1;
+  }
+  .legend, .mouse-help { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  .legend-item { display: inline-flex; align-items: center; gap: 5px; }
+  .swatch { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+  .mouse-help { color: #94a3b8; border-top: 1px solid #1e293b; padding-top: 5px; }
+  .drop-overlay {
+    position: absolute; inset: 12px; border: 2px dashed #38bdf8; border-radius: 10px;
+    background: rgba(15, 23, 42, 0.85); display: flex; align-items: center; justify-content: center;
+    font-size: 15px; font-weight: 600; color: #38bdf8; pointer-events: none;
+  }
   .error-banner {
-    position: absolute; bottom: 12px; left: 12px; background: #991b1b; padding: 8px 12px; border-radius: 6px;
+    position: absolute; top: 12px; left: 12px; background: #991b1b; padding: 8px 12px; border-radius: 6px;
+    font-size: 12px;
   }
   .sidebar {
-    width: 340px; background: #111827; border-left: 1px solid #1f2937;
+    width: 350px; background: #111827; border-left: 1px solid #1f2937;
     display: flex; flex-direction: column; padding: 12px; gap: 12px; overflow: hidden;
   }
-  h3, h4 { margin: 0 0 8px 0; font-size: 13px; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.04em; }
+  h3, h4 { margin: 0 0 8px 0; font-size: 12px; color: #94a3b8; letter-spacing: 0.04em; }
   .kpi-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 10px; }
   .kpi { background: #1e293b; padding: 6px 8px; border-radius: 6px; display: flex; flex-direction: column; }
   .kpi span { font-size: 10px; color: #94a3b8; }
   .kpi strong { font-size: 14px; }
+  .opacity-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    font-size: 11px; color: #cbd5e1; margin-bottom: 10px;
+  }
+  .opacity-row input { width: 120px; }
   .filters { display: flex; flex-wrap: wrap; gap: 6px; }
   .chip {
     display: inline-flex; align-items: center; gap: 4px; font-size: 11px;
-    padding: 3px 6px; border: 1px solid; border-radius: 999px; cursor: pointer;
+    padding: 3px 7px; border: 1px solid; border-radius: 999px; cursor: pointer;
   }
+  .dot-sm { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+  .cnt { font-size: 11px; color: #f8fafc; margin-left: 2px; }
   .face-list { display: flex; flex-direction: column; flex: 1; min-height: 0; }
   .rows { overflow-y: auto; display: flex; flex-direction: column; gap: 4px; flex: 1; }
   .face-row {

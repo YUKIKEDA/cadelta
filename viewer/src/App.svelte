@@ -7,6 +7,7 @@
     DiffManifest,
     DiffStatus,
     FaceDiff,
+    ProjectionMode,
     SectionAxis,
     ViewMode,
   } from './lib/types';
@@ -28,12 +29,14 @@
   let manifest = $state<DiffManifest | null>(null);
   let activeSource = $state<'asm' | 'plate' | 'local'>('asm');
   let viewMode = $state<ViewMode>('overlay');
+  let projectionMode = $state<ProjectionMode>('orthographic');
   let showEdges = $state(true);
   let unchangedOpacity = $state(0.35);
   let sectionAxis = $state<SectionAxis>('none');
   let sectionRatio = $state(0.5);
   let selectedFaceId = $state<string | null>(null);
   let isDraggingFiles = $state(false);
+  let viewCubeLabel = $state<string | null>(null);
   let statusFilter = $state<Record<DiffStatus, boolean>>({
     Unchanged: false,
     TrimModified: true,
@@ -88,6 +91,11 @@
   function setMode(mode: ViewMode) {
     viewMode = mode;
     viewer?.setViewMode(mode);
+  }
+
+  function setProjection(mode: ProjectionMode) {
+    projectionMode = mode;
+    viewer?.setProjectionMode(mode);
   }
 
   function toggleEdges() {
@@ -152,6 +160,9 @@
       onFaceSelected: (face) => {
         selectedFaceId = face ? face.face_id : null;
       },
+      onViewCubeHover: (label) => {
+        viewCubeLabel = label;
+      },
     });
     loadSample('asm');
     return () => {
@@ -203,12 +214,24 @@
         </button>
       </div>
 
-      <div class="btn-group" title="標準視点プリセット">
-        <button onclick={() => applyPreset('iso')}>等角</button>
-        <button onclick={() => applyPreset('front')}>正面</button>
-        <button onclick={() => applyPreset('top')}>上面</button>
-        <button onclick={() => applyPreset('right')}>右</button>
+      <div class="btn-group" title="投影方式切替">
+        <button
+          class:active={projectionMode === 'orthographic'}
+          onclick={() => setProjection('orthographic')}
+        >
+          平行投影
+        </button>
+        <button
+          class:active={projectionMode === 'perspective'}
+          onclick={() => setProjection('perspective')}
+        >
+          透視投影
+        </button>
       </div>
+
+      <button onclick={() => applyPreset('iso')} title="モデル全体へカメラをフィット">
+        全体表示
+      </button>
 
       <button class:active={showEdges} onclick={toggleEdges}>B-Rep 稜線</button>
 
@@ -248,29 +271,16 @@
     >
       <div class="viewport" bind:this={viewportEl}></div>
 
+      {#if viewCubeLabel}
+        <div class="viewcube-tip" aria-live="polite">視点: {viewCubeLabel}</div>
+      {/if}
+
       {#if viewMode === 'side-by-side'}
         <div class="split-labels">
           <span>旧モデル (OLD)</span>
           <span>新モデル (NEW)</span>
         </div>
       {/if}
-
-      <div class="hud-bottom">
-        <div class="legend">
-          {#each ALL_STATUSES as st (st)}
-            <span class="legend-item">
-              <i class="swatch" style={`background:${STATUS_META[st].color}`}></i>
-              {STATUS_META[st].label}
-            </span>
-          {/each}
-        </div>
-        <div class="mouse-help">
-          <span>左ドラッグ: 回転</span>
-          <span>右ドラッグ: 平行移動</span>
-          <span>ホイール: ズーム</span>
-          <span>クリック: 面選択</span>
-        </div>
-      </div>
 
       {#if isDraggingFiles}
         <div class="drop-overlay">
@@ -378,6 +388,23 @@
       {/if}
     </aside>
   </main>
+
+  <footer class="statusbar">
+    <div class="legend">
+      {#each ALL_STATUSES as st (st)}
+        <span class="legend-item">
+          <i class="swatch" style={`background:${STATUS_META[st].color}`}></i>
+          {STATUS_META[st].label}
+        </span>
+      {/each}
+    </div>
+    <div class="mouse-help">
+      <span>左ドラッグ: 回転</span>
+      <span>右ドラッグ: 平行移動</span>
+      <span>ホイール: ズーム</span>
+      <span>クリック: 面選択</span>
+    </div>
+  </footer>
 </div>
 
 <style>
@@ -479,6 +506,23 @@
     width: 100%;
     height: 100%;
   }
+  .viewcube-tip {
+    position: absolute;
+    top: 146px;
+    right: 14px;
+    width: 128px;
+    text-align: center;
+    padding: 3px 6px;
+    border-radius: 5px;
+    background: rgba(15, 23, 42, 0.88);
+    border: 1px solid #38bdf8;
+    color: #e0f2fe;
+    font-size: 11px;
+    font-weight: 600;
+    pointer-events: none;
+    z-index: 6;
+  }
+
   .split-labels {
     position: absolute;
     top: 10px;
@@ -491,21 +535,18 @@
     font-weight: 600;
     color: #cbd5e1;
   }
-  .hud-bottom {
-    position: absolute;
-    bottom: 12px;
-    left: 12px;
+  .statusbar {
     display: flex;
-    flex-direction: column;
-    gap: 6px;
-    background: rgba(15, 23, 42, 0.82);
-    backdrop-filter: blur(6px);
-    border: 1px solid #334155;
-    border-radius: 8px;
-    padding: 8px 12px;
-    pointer-events: none;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px 16px;
+    padding: 5px 14px;
+    background: #111827;
+    border-top: 1px solid #1f2937;
     font-size: 11px;
     color: #cbd5e1;
+    flex-shrink: 0;
   }
   .legend,
   .mouse-help {
@@ -527,8 +568,6 @@
   }
   .mouse-help {
     color: #94a3b8;
-    border-top: 1px solid #1e293b;
-    padding-top: 5px;
   }
   .drop-overlay {
     position: absolute;

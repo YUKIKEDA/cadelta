@@ -2,6 +2,13 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { binarySearchFace, type FaceRangeEntry } from './diffUtils';
+import {
+  buildViewCubeRegions,
+  computeCameraPositionForDirection,
+  VIEW_CUBE_MARGIN_PX,
+  VIEW_CUBE_SIZE_PX,
+  type ViewCubeRegion,
+} from './viewCube';
 import type {
   CameraPreset,
   DiffManifest,
@@ -9,6 +16,7 @@ import type {
   EdgesMetadata,
   FaceDiff,
   PartDiff,
+  ProjectionMode,
   SectionAxis,
   ViewMode,
 } from './types';
@@ -30,7 +38,10 @@ const STATUS_COLORS: Record<DiffStatus, THREE.Color> = {
 
 /** `CadViewer` から UI 層へ通知するコールバック定義。 */
 export interface CadViewerCallbacks {
+  /** 3D ビューで面がクリック・選択（または解除）されたときの通知。 */
   onFaceSelected?: (face: FaceDiff | null) => void;
+  /** ViewCube の面・エッジ・頂点へホバーしたときの方向ラベル通知。 */
+  onViewCubeHover?: (label: string | null) => void;
 }
 
 function disposeGroup(g: THREE.Group): void {
@@ -47,24 +58,21 @@ function disposeGroup(g: THREE.Group): void {
 }
 
 /**
- * Pure vanilla Three.js CAD diff viewer (decoupled from any UI framework).
- * - Z-up CAD OrbitControls with screen-space panning & cursor-centered zoom
- * - Part-level merged GLB meshes + O(log F) binary search face picking
- * - Overlay (with dedicated removed-only old faces to avoid Z-fighting) & Side-by-Side modes
- * - XYZ Section Plane clipping & B-Rep edge overlay
- */
-/**
  * Three.js（Z-up CAD 座標系）ベースの 3D 差分ビューアコントローラ。
  *
- * 重ね合わせ表示・左右並列表示、O(log F) 面ピッキング、B-Rep エッジ描画、
- * 断面クリッピング、および GPU リソース破棄を一貫管理する。
+ * 慣性なし（`enableDamping = false`）の Z-up CAD 操作、重ね合わせ／左右並列表示、
+ * O(log F) 面ピッキング、B-Rep エッジ描画、断面クリッピング、GPU リソース破棄を一貫管理する。
  */
 export class CadViewer {
   private container: HTMLElement;
   private renderer: THREE.WebGLRenderer;
   private sceneOld = new THREE.Scene();
   private sceneNew = new THREE.Scene();
-  private camera: THREE.PerspectiveCamera;
+  private orthoCamera: THREE.OrthographicCamera;
+  private perspCamera: THREE.PerspectiveCamera;
+  private camera: THREE.OrthographicCamera | THREE.PerspectiveCamera;
+  private projectionMode: ProjectionMode = 'orthographic';
+  private orthoHalfHeight = 120;
   private controls: OrbitControls;
   private raycaster = new THREE.Raycaster();
   private pointer = new THREE.Vector2();
@@ -96,6 +104,13 @@ export class CadViewer {
   private rafId = 0;
   private resizeObserver: ResizeObserver;
   private callbacks: CadViewerCallbacks;
+  private viewCubeScene = new THREE.Scene();
+  private viewCubeCamera = new THREE.OrthographicCamera(-1.15, 1.15, 1.15, -1.15, 0.1, 20);
+  private viewCubeGroup = new THREE.Group();
+  private viewCubeMeshes: THREE.Mesh[] = [];
+  private viewCubeRegionByMesh = new Map<THREE.Object3D, ViewCubeRegion>();
+  private hoveredViewCubeMesh: THREE.Mesh | null = null;
+  private hoveredViewCubeLabel: string | null = null;
 
   /**
    * 指定コンテナ DOM 要素に WebGL キャンバスと OrbitControls を初期化する。
@@ -122,15 +137,26 @@ export class CadViewer {
     const h = Math.max(container.clientHeight, 1);
     this.renderer.setSize(w, h);
 
-    this.camera = new THREE.PerspectiveCamera(38, w / h, 0.1, 100000);
+    const aspect = w / h;
+    this.orthoCamera = new THREE.OrthographicCamera(
+      -this.orthoHalfHeight * aspect,
+      this.orthoHalfHeight * aspect,
+      this.orthoHalfHeight,
+      -this.orthoHalfHeight,
+      -50000,
+      100000,
+    );
+    this.perspCamera = new THREE.PerspectiveCamera(38, aspect, 0.1, 100000);
     // Set CAD Z-up BEFORE constructing OrbitControls so its internal
     // up-axis quaternion matches Z-up instead of twisting around Y-up.
-    this.camera.up.set(0, 0, 1);
-    this.camera.position.set(160, -160, 140);
+    this.orthoCamera.up.set(0, 0, 1);
+    this.perspCamera.up.set(0, 0, 1);
+    this.orthoCamera.position.set(160, -160, 140);
+    this.perspCamera.position.set(160, -160, 140);
+    this.camera = this.orthoCamera;
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
-    this.controls.enableDamping = true;
-    this.controls.dampingFactor = 0.12;
+    this.controls.enableDamping = false;
     this.controls.screenSpacePanning = true;
     this.controls.rotateSpeed = 0.85;
     this.controls.panSpeed = 0.9;
@@ -158,7 +184,10 @@ export class CadViewer {
     this.sceneNew.add(this.edgesNewGroup);
     this.sceneNew.add(this.highlightNewGroup);
 
+    this.initViewCube();
+
     this.renderer.domElement.addEventListener('pointerdown', this.onPointerDown);
+    this.renderer.domElement.addEventListener('pointermove', this.onPointerMove);
     this.renderer.domElement.addEventListener('pointerup', this.onPointerUp);
 
     this.resizeObserver = new ResizeObserver(() => this.handleResize());
@@ -458,9 +487,9 @@ export class CadViewer {
     const buf = await binRes.arrayBuffer();
 
     const oldMat = new THREE.LineBasicMaterial({
-      color: 0x64748b,
+      color: 0xe2e8f0,
       transparent: true,
-      opacity: 0.5,
+      opacity: 0.55,
       clippingPlanes: [this.clippingPlane],
     });
     const newMat = new THREE.LineBasicMaterial({
@@ -489,6 +518,53 @@ export class CadViewer {
   public setViewMode(mode: ViewMode): void {
     this.viewMode = mode;
     this.applyViewMode();
+  }
+
+  /**
+   * 投影方式（平行投影 / 透視投影）を切り替える。
+   * 切替前後で見かけのモデルサイズが揃うようにズーム・距離を自動同期する。
+   */
+  public setProjectionMode(mode: ProjectionMode): void {
+    if (this.projectionMode === mode) return;
+    const prevPos = this.camera.position.clone();
+    const target = this.controls.target.clone();
+    const dir = prevPos.clone().sub(target);
+    const dist = Math.max(10, dir.length());
+    const unitDir =
+      dist > 1e-6 ? dir.clone().divideScalar(dist) : new THREE.Vector3(1, -1, 1).normalize();
+    const halfFovRad = THREE.MathUtils.degToRad(this.perspCamera.fov * 0.5);
+
+    this.projectionMode = mode;
+    if (mode === 'perspective') {
+      const visibleHalfH = this.orthoHalfHeight / Math.max(this.orthoCamera.zoom, 1e-4);
+      const nextDist = Math.max(10, visibleHalfH / Math.tan(halfFovRad));
+      this.perspCamera.position.copy(target).addScaledVector(unitDir, nextDist);
+      this.perspCamera.up.set(0, 0, 1);
+      this.camera = this.perspCamera;
+    } else {
+      this.orthoHalfHeight = Math.max(1, dist * Math.tan(halfFovRad));
+      this.orthoCamera.zoom = 1;
+      this.orthoCamera.position.copy(prevPos);
+      this.orthoCamera.up.set(0, 0, 1);
+      this.camera = this.orthoCamera;
+    }
+
+    this.controls.object = this.camera;
+    this.handleResize();
+    this.controls.update();
+  }
+
+  private updateCameraAspect(aspect: number): void {
+    if (this.camera instanceof THREE.OrthographicCamera) {
+      this.camera.left = -this.orthoHalfHeight * aspect;
+      this.camera.right = this.orthoHalfHeight * aspect;
+      this.camera.top = this.orthoHalfHeight;
+      this.camera.bottom = -this.orthoHalfHeight;
+      this.camera.updateProjectionMatrix();
+    } else {
+      this.camera.aspect = aspect;
+      this.camera.updateProjectionMatrix();
+    }
   }
 
   /** B-Rep 稜線オーバーレイの表示・非表示を切り替える。 */
@@ -652,10 +728,171 @@ export class CadViewer {
 
     this.animTargetPos = null;
     this.animTargetLook = null;
+    this.orthoHalfHeight = diag * 0.65;
+    this.orthoCamera.zoom = 1;
     this.controls.target.copy(center);
     this.camera.position.copy(center).add(offset);
+    this.handleResize();
     this.controls.update();
   }
+
+  /**
+   * 指定した視線方向ベクトルへカメラを即座にスナップする（ViewCube の 26 方向操作用）。
+   *
+   * @param direction 注視点からカメラへ向かう方向ベクトル `[dx, dy, dz]`
+   */
+  public setViewDirection(direction: readonly [number, number, number]): void {
+    const target: [number, number, number] = [
+      this.controls.target.x,
+      this.controls.target.y,
+      this.controls.target.z,
+    ];
+    const dist = Math.max(10, this.camera.position.distanceTo(this.controls.target));
+    const [cx, cy, cz] = computeCameraPositionForDirection(target, direction, dist);
+    this.animTargetPos = null;
+    this.animTargetLook = null;
+    this.camera.position.set(cx, cy, cz);
+    this.controls.update();
+  }
+
+  private initViewCube(): void {
+    this.viewCubeCamera.up.set(0, 0, 1);
+    this.viewCubeScene.add(new THREE.AmbientLight(0xffffff, 0.9));
+    const keyLight = new THREE.DirectionalLight(0xffffff, 0.6);
+    keyLight.position.set(2, -3, 4);
+    this.viewCubeScene.add(keyLight);
+
+    const regions = buildViewCubeRegions();
+    for (const region of regions) {
+      const geo = new THREE.BoxGeometry(region.size[0], region.size[1], region.size[2]);
+      const baseColor =
+        region.kind === 'face' ? 0x334155 : region.kind === 'edge' ? 0x273449 : 0x1e293b;
+      const mat = new THREE.MeshStandardMaterial({
+        color: baseColor,
+        roughness: 0.65,
+        metalness: 0.1,
+      });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(region.center[0], region.center[1], region.center[2]);
+      mesh.userData.baseColor = baseColor;
+      this.viewCubeGroup.add(mesh);
+      this.viewCubeMeshes.push(mesh);
+      this.viewCubeRegionByMesh.set(mesh, region);
+
+      if (region.kind === 'face') {
+        const decal = this.createViewCubeFaceLabel(region);
+        this.viewCubeGroup.add(decal);
+      }
+    }
+
+    const outlineGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(1.004, 1.004, 1.004));
+    const outlineMat = new THREE.LineBasicMaterial({ color: 0x94a3b8 });
+    this.viewCubeGroup.add(new THREE.LineSegments(outlineGeo, outlineMat));
+
+    // XYZ 軸トライアド（赤=X, 緑=Y, 青=Z）
+    const axisOrigin = new THREE.Vector3(-0.62, -0.62, -0.62);
+    const axisSpecs: Array<[THREE.Vector3, number]> = [
+      [new THREE.Vector3(0.45, 0, 0), 0xef4444],
+      [new THREE.Vector3(0, 0.45, 0), 0x22c55e],
+      [new THREE.Vector3(0, 0, 0.45), 0x38bdf8],
+    ];
+    for (const [vec, color] of axisSpecs) {
+      const g = new THREE.BufferGeometry().setFromPoints([axisOrigin, axisOrigin.clone().add(vec)]);
+      this.viewCubeGroup.add(new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color })));
+    }
+
+    this.viewCubeScene.add(this.viewCubeGroup);
+  }
+
+  private createViewCubeFaceLabel(region: ViewCubeRegion): THREE.Mesh {
+    const canvas = document.createElement('canvas');
+    canvas.width = 128;
+    canvas.height = 128;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.clearRect(0, 0, 128, 128);
+      ctx.fillStyle = '#e2e8f0';
+      ctx.font = 'bold 54px "Yu Gothic UI", "Hiragino Sans", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(region.label, 64, 66);
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const mat = new THREE.MeshBasicMaterial({
+      map: tex,
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+    });
+    const plane = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.62), mat);
+    const [sx, sy, sz] = region.signs;
+    const normal = new THREE.Vector3(sx, sy, sz);
+    const up =
+      sz === 1
+        ? new THREE.Vector3(0, 1, 0)
+        : sz === -1
+          ? new THREE.Vector3(0, -1, 0)
+          : new THREE.Vector3(0, 0, 1);
+    const right = new THREE.Vector3().crossVectors(up, normal).normalize();
+    const basis = new THREE.Matrix4().makeBasis(right, up, normal);
+    plane.quaternion.setFromRotationMatrix(basis);
+    plane.position.copy(normal).multiplyScalar(0.503);
+    return plane;
+  }
+
+  private pickViewCube(clientX: number, clientY: number): THREE.Mesh | null {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const localX = clientX - rect.left;
+    const localY = clientY - rect.top;
+    const vx = rect.width - VIEW_CUBE_SIZE_PX - VIEW_CUBE_MARGIN_PX;
+    const vyTop = VIEW_CUBE_MARGIN_PX;
+    if (
+      localX < vx ||
+      localX > vx + VIEW_CUBE_SIZE_PX ||
+      localY < vyTop ||
+      localY > vyTop + VIEW_CUBE_SIZE_PX
+    ) {
+      return null;
+    }
+    const ndc = new THREE.Vector2(
+      ((localX - vx) / VIEW_CUBE_SIZE_PX) * 2 - 1,
+      -((localY - vyTop) / VIEW_CUBE_SIZE_PX) * 2 + 1,
+    );
+    this.raycaster.setFromCamera(ndc, this.viewCubeCamera);
+    const hits = this.raycaster.intersectObjects(this.viewCubeMeshes, false);
+    return hits.length > 0 ? (hits[0].object as THREE.Mesh) : null;
+  }
+
+  private setViewCubeHover(mesh: THREE.Mesh | null): void {
+    if (this.hoveredViewCubeMesh === mesh) return;
+    if (this.hoveredViewCubeMesh) {
+      const prevMat = this.hoveredViewCubeMesh.material as THREE.MeshStandardMaterial;
+      prevMat.color.setHex(this.hoveredViewCubeMesh.userData.baseColor as number);
+    }
+    this.hoveredViewCubeMesh = mesh;
+    let label: string | null = null;
+    if (mesh) {
+      const mat = mesh.material as THREE.MeshStandardMaterial;
+      mat.color.setHex(0x38bdf8);
+      label = this.viewCubeRegionByMesh.get(mesh)?.label ?? null;
+    }
+    this.renderer.domElement.style.cursor = mesh ? 'pointer' : '';
+    if (label !== this.hoveredViewCubeLabel) {
+      this.hoveredViewCubeLabel = label;
+      this.callbacks.onViewCubeHover?.(label);
+    }
+  }
+
+  private onPointerMove = (ev: PointerEvent): void => {
+    if (ev.buttons !== 0) {
+      this.setViewCubeHover(null);
+      return;
+    }
+    const hitMesh = this.pickViewCube(ev.clientX, ev.clientY);
+    this.setViewCubeHover(hitMesh);
+  };
 
   private onPointerDown = (ev: PointerEvent): void => {
     this.pointerDownPos.set(ev.clientX, ev.clientY);
@@ -664,6 +901,15 @@ export class CadViewer {
   private onPointerUp = (ev: PointerEvent): void => {
     if (ev.button !== 0) return;
     if (Math.hypot(ev.clientX - this.pointerDownPos.x, ev.clientY - this.pointerDownPos.y) > 4) {
+      return;
+    }
+
+    const cubeHit = this.pickViewCube(ev.clientX, ev.clientY);
+    if (cubeHit) {
+      const region = this.viewCubeRegionByMesh.get(cubeHit);
+      if (region) {
+        this.setViewDirection(region.direction);
+      }
       return;
     }
 
@@ -720,8 +966,7 @@ export class CadViewer {
     const w = Math.max(this.container.clientWidth, 1);
     const h = Math.max(this.container.clientHeight, 1);
     this.renderer.setSize(w, h);
-    this.camera.aspect = this.viewMode === 'side-by-side' ? w / 2 / h : w / h;
-    this.camera.updateProjectionMatrix();
+    this.updateCameraAspect(this.viewMode === 'side-by-side' ? w / 2 / h : w / h);
   }
 
   private clearScene(): void {
@@ -761,13 +1006,11 @@ export class CadViewer {
     if (this.viewMode === 'overlay') {
       this.renderer.setScissorTest(false);
       this.renderer.setViewport(0, 0, w, h);
-      this.camera.aspect = w / h;
-      this.camera.updateProjectionMatrix();
+      this.updateCameraAspect(w / h);
       this.renderer.render(this.sceneNew, this.camera);
     } else {
       const half = Math.floor(w / 2);
-      this.camera.aspect = half / h;
-      this.camera.updateProjectionMatrix();
+      this.updateCameraAspect(half / h);
       this.renderer.setScissorTest(true);
 
       this.renderer.setViewport(0, 0, half, h);
@@ -778,6 +1021,25 @@ export class CadViewer {
       this.renderer.setScissor(half, 0, w - half, h);
       this.renderer.render(this.sceneNew, this.camera);
     }
+
+    // 右上 ViewCube オーバーレイ描画（メインカメラとリアルタイム同期）
+    const dir = this.camera.position.clone().sub(this.controls.target);
+    if (dir.lengthSq() > 1e-8) {
+      dir.normalize().multiplyScalar(3.15);
+      this.viewCubeCamera.position.copy(dir);
+      this.viewCubeCamera.lookAt(0, 0, 0);
+    }
+    const vx = Math.max(0, w - VIEW_CUBE_SIZE_PX - VIEW_CUBE_MARGIN_PX);
+    const vy = Math.max(0, h - VIEW_CUBE_SIZE_PX - VIEW_CUBE_MARGIN_PX);
+    const prevAutoClear = this.renderer.autoClear;
+    this.renderer.autoClear = false;
+    this.renderer.setScissorTest(true);
+    this.renderer.setViewport(vx, vy, VIEW_CUBE_SIZE_PX, VIEW_CUBE_SIZE_PX);
+    this.renderer.setScissor(vx, vy, VIEW_CUBE_SIZE_PX, VIEW_CUBE_SIZE_PX);
+    this.renderer.clearDepth();
+    this.renderer.render(this.viewCubeScene, this.viewCubeCamera);
+    this.renderer.setScissorTest(false);
+    this.renderer.autoClear = prevAutoClear;
   };
 
   /** アニメーションループ・リスナー・WebGL リソースをすべて解放する。 */
@@ -785,8 +1047,10 @@ export class CadViewer {
     cancelAnimationFrame(this.rafId);
     this.resizeObserver.disconnect();
     this.renderer.domElement.removeEventListener('pointerdown', this.onPointerDown);
+    this.renderer.domElement.removeEventListener('pointermove', this.onPointerMove);
     this.renderer.domElement.removeEventListener('pointerup', this.onPointerUp);
     this.clearScene();
+    disposeGroup(this.viewCubeGroup);
     this.controls.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();

@@ -11,6 +11,7 @@
   "include": [
     "src/lib/types.ts",
     "src/lib/diffUtils.ts",
+    "src/lib/viewCube.ts",
     "tests/**/*.d.ts",
     "tests/**/*.test.ts"
   ]

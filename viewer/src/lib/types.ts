@@ -10,6 +10,9 @@ export type SectionAxis = 'none' | 'x' | 'y' | 'z';
 /** カメラの標準視点プリセット。 */
 export type CameraPreset = 'iso' | 'front' | 'top' | 'right';
 
+/** カメラの投影方式（CAD 標準の平行投影 / パース付き透視投影）。 */
+export type ProjectionMode = 'orthographic' | 'perspective';
+
 /** 3 次元軸平行バウンディングボックス（mm）。 */
 export interface BoundingBox {
   /** 最小座標 `[x, y, z]`（mm）。 */

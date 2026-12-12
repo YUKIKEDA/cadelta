@@ -280,9 +280,9 @@ fn append_part_mesh(
             let base = positions.len() as u32;
             for v in tri {
                 let pf = [v[0] as f32, v[1] as f32, v[2] as f32];
-                for i in 0..3 {
-                    min_p[i] = min_p[i].min(pf[i]);
-                    max_p[i] = max_p[i].max(pf[i]);
+                for ((min_v, max_v), coord) in min_p.iter_mut().zip(&mut max_p).zip(pf) {
+                    *min_v = min_v.min(coord);
+                    *max_v = max_v.max(coord);
                 }
                 positions.push(pf);
                 normals.push(n);

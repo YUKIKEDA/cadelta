@@ -1,12 +1,12 @@
 # cadelta
 
-**GPL・LGPL に依存しない、Pure Rust + Truck 製の 3D CAD STEP 形状差分比較ライブラリ・CLI・Web ビューア。**
+**Pure Rust + Truck 製の 3D CAD STEP 形状差分比較ライブラリ・CLI・Web ビューア。**
 
-OpenCASCADE などの巨大 C++ カーネルのソースビルド（数時間）や LGPL 動的リンク制約を廃し、Rust 製 B-Rep カーネル [Truck](https://github.com/ricosjp/truck)（Apache-2.0）と `nalgebra` のみで完結する高速・安全なワークスペース構成を採用しています。
+Rust 製 B-Rep カーネル [Truck](https://github.com/ricosjp/truck) と `nalgebra` のみで完結する軽量なワークスペース構成を採用し、高速なビルドと容易なメンテナンス性を実現しています。
 
 ## 特長
 
-- **完全 Apache-2.0 / Pure Rust (`#![forbid(unsafe_code)]`)**：`cargo build` が初回 1〜2 分、差分ビルド数秒で完了。パッチ適用やフォークも即座に行えます。
+- **Pure Rust (`#![forbid(unsafe_code)]`)**：`cargo build` が初回 1〜2 分、差分ビルド数秒で完了。パッチ適用やフォークも即座に行えます。
 - **4 段階の差分パイプライン**：
   1. `truck-stepio` + `truck-meshalgo` による STEP 読込・曲面種別分類・パニックガード付きテッセレーション
   2. 主軸 24 姿勢（$O \subset \mathrm{SO}(3)$）＋ 6 自由度線形化 Point-to-Plane ICP による自動剛体位置合わせ（`Aligner` トレイトで差し替え可能）

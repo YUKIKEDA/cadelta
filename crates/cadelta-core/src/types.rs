@@ -161,12 +161,12 @@ impl BoundingBox {
 
     /// 1 点を包含するよう拡張する。
     pub fn expand_point(&mut self, p: [f64; 3]) {
-        for i in 0..3 {
-            if p[i] < self.min[i] {
-                self.min[i] = p[i];
+        for ((min_v, max_v), coord) in self.min.iter_mut().zip(&mut self.max).zip(p) {
+            if coord < *min_v {
+                *min_v = coord;
             }
-            if p[i] > self.max[i] {
-                self.max[i] = p[i];
+            if coord > *max_v {
+                *max_v = coord;
             }
         }
     }

@@ -1,7 +1,7 @@
 # cadelta
 
-**GPL・LGPL に依存しない、Pure Rust + Truck 製の 3D CAD STEP 形状差分比較ライブラリ・CLI・Web ビューア。**
-Rust 製 B-Rep カーネル [Truck](https://github.com/ricosjp/truck)（Apache-2.0）と `nalgebra` のみで動作し、`#![forbid(unsafe_code)]`・初回ビルド 1〜2 分・差分ビルド数秒という現代的な開発体験のまま、STEP モデルの 5 状態面差分（`Unchanged` / `TrimModified` / `Modified` / `Added` / `Removed`）と Web 3D ビューア向け成果物（`diff_manifest.json`・`diff_result.glb`・`edges.bin`）を生成します。
+**Pure Rust + Truck 製の 3D CAD STEP 形状差分比較ライブラリ・CLI・Web ビューア。**
+Rust 製 B-Rep カーネル [Truck](https://github.com/ricosjp/truck) と `nalgebra` のみで動作し、`#![forbid(unsafe_code)]`・初回ビルド 1〜2 分・差分ビルド数秒という開発体験のまま、STEP モデルの 5 状態面差分（`Unchanged` / `TrimModified` / `Modified` / `Added` / `Removed`）と Web 3D ビューア向け成果物（`diff_manifest.json`・`diff_result.glb`・`edges.bin`）を生成します。
 
 ```rust
 use std::path::Path;

@@ -178,8 +178,8 @@ fn coarse_align_24(
     for p in perms {
         for s in signs {
             let mut perm_mat = Matrix3::zeros();
-            for col in 0..3 {
-                perm_mat[(p[col], col)] = s[col];
+            for (col, (&row, sign)) in p.iter().zip(s).enumerate() {
+                perm_mat[(row, col)] = sign;
             }
             if perm_mat.determinant() < 0.5 {
                 continue;

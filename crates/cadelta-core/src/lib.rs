@@ -1,6 +1,6 @@
 //! Pure Rust + Truck 製の 3D CAD STEP 形状差分比較エンジン。
 //!
-//! `cadelta-core` は、GPL・LGPL に一切依存しない（完全 Apache-2.0 / `#![forbid(unsafe_code)]`）
+//! `cadelta-core` は、Pure Rust（`#![forbid(unsafe_code)]`）で実装された
 //! 3D CAD 差分比較ライブラリです。ISO-10303-21 STEP ファイルから B-Rep シェルと面・エッジを抽出し、
 //! 次の 4 段階パイプラインを実行します。
 //!

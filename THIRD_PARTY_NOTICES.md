@@ -1,7 +1,7 @@
 # Third-Party Notices
 
 `cadelta` is licensed under the **Apache License 2.0** (`LICENSE`).
-All direct runtime and build dependencies use permissive licenses (Apache-2.0 / MIT / BSD / Zlib) with **zero GPL and zero LGPL dependencies**.
+Below is the list of direct dependencies and their licenses.
 
 ## Rust Crates (`Cargo.toml`)
 

@@ -50,7 +50,7 @@ jobs:
         run: npm --prefix viewer run fmt:check
       - name: Run linter (Oxlint)
         run: npm --prefix viewer run lint
-      - name: Type check (tsc)
+      - name: Type check (svelte-check + tsc)
         run: npm --prefix viewer run check
       - name: Run unit tests (node:test)
         run: npm --prefix viewer run test

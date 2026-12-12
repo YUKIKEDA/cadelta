@@ -404,3 +404,208 @@ fn append_part_mesh(
         "mesh": mesh_idx
     }));
 }
+
+#[cfg(test)]
+mod tests {
+    use nalgebra::Vector3;
+
+    use super::*;
+    use crate::step_loader::{AnalyticSurface, ExtractedFace};
+    use crate::types::{
+        AlignmentResult, BoundingBox, DiffManifest, DiffOptions, DiffStatus, DiffSummary, FaceDiff,
+        ManifestTolerance, PartDiff, SurfaceType,
+    };
+
+    fn make_single_triangle_model(part_id: &str, name: &str, z: f64) -> LoadedModel {
+        let mut bbox = BoundingBox::empty();
+        bbox.expand_point([0.0, 0.0, z]);
+        bbox.expand_point([10.0, 10.0, z]);
+        let face = ExtractedFace {
+            local_index: 0,
+            surface_type: SurfaceType::Plane,
+            analytic: AnalyticSurface::Plane {
+                normal: Vector3::new(0.0, 0.0, 1.0),
+                offset: z,
+            },
+            area_mm2: 50.0,
+            centroid: Vector3::new(3.333, 3.333, z),
+            normal: Vector3::new(0.0, 0.0, 1.0),
+            bbox,
+            triangles: vec![[[0.0, 0.0, z], [10.0, 0.0, z], [0.0, 10.0, z]]],
+            samples: vec![],
+        };
+        let zf = z as f32;
+        let part = LoadedPart {
+            part_id: part_id.to_string(),
+            part_name: name.to_string(),
+            faces: vec![face],
+            edge_segments: vec![([0.0, 0.0, zf], [10.0, 0.0, zf])],
+            bbox,
+            geometry_hash: 42,
+        };
+        LoadedModel {
+            path: format!("{name}.step"),
+            parts: vec![part],
+            bbox,
+        }
+    }
+
+    fn make_minimal_manifest() -> DiffManifest {
+        let bbox = BoundingBox {
+            min: [0.0, 0.0, 0.0],
+            max: [10.0, 10.0, 1.0],
+        };
+        DiffManifest {
+            schema_version: "1.0.0".to_string(),
+            old_file: "old.step".to_string(),
+            new_file: "new.step".to_string(),
+            glb_file: String::new(),
+            edges_bin_file: String::new(),
+            edges_json_file: String::new(),
+            tolerance: ManifestTolerance {
+                linear_mm: 0.01,
+                angular_deg: 0.5,
+                relative_area: 0.001,
+                max_match_distance_mm: 5.0,
+            },
+            scene_bbox: bbox,
+            alignment: AlignmentResult::default(),
+            summary: DiffSummary {
+                total_parts: 1,
+                unique_prototypes: 1,
+                instance_cache_hits: 0,
+                total_faces: 1,
+                unchanged_faces: 0,
+                trim_modified_faces: 0,
+                modified_faces: 1,
+                added_faces: 0,
+                removed_faces: 0,
+                max_deviation_mm: 1.0,
+                elapsed_ms: 1.0,
+            },
+            parts: vec![PartDiff {
+                part_id: "DP0".to_string(),
+                part_name: "TriPart".to_string(),
+                old_node_name: "old_P0".to_string(),
+                new_node_name: "new_P0".to_string(),
+                faces: vec![FaceDiff {
+                    face_id: "new:P0:F0".to_string(),
+                    part_id: "DP0".to_string(),
+                    side: "new".to_string(),
+                    local_face_index: 0,
+                    matched_face_id: "old:P0:F0".to_string(),
+                    status: DiffStatus::Modified,
+                    surface_type: SurfaceType::Plane,
+                    area_mm2: 50.0,
+                    area_delta_mm2: 0.0,
+                    max_deviation_mm: 1.0,
+                    mean_deviation_mm: 1.0,
+                    centroid: [3.333, 3.333, 1.0],
+                    normal: [0.0, 0.0, 1.0],
+                    bbox,
+                    triangle_start: 0,
+                    triangle_count: 0,
+                }],
+            }],
+        }
+    }
+
+    #[test]
+    fn write_glb_produces_valid_4byte_aligned_chunks_and_face_ranges() {
+        let old_m = make_single_triangle_model("P0", "TriPart", 0.0);
+        let new_m = make_single_triangle_model("P0", "TriPart", 1.0);
+        let out_dir = std::env::temp_dir().join(format!("cadelta_exp_glb_{}", std::process::id()));
+        let mut manifest = make_minimal_manifest();
+        export_all(
+            &out_dir,
+            &old_m,
+            &new_m,
+            &mut manifest,
+            &DiffOptions::default(),
+        )
+        .expect("export_all");
+
+        assert_eq!(manifest.parts[0].faces[0].triangle_start, 0);
+        assert_eq!(manifest.parts[0].faces[0].triangle_count, 1);
+
+        let glb = fs::read(out_dir.join("diff_result.glb")).expect("read glb");
+        assert_eq!(&glb[0..4], b"glTF");
+        assert_eq!(u32::from_le_bytes(glb[4..8].try_into().unwrap()), 2);
+        let total_len = u32::from_le_bytes(glb[8..12].try_into().unwrap()) as usize;
+        assert_eq!(total_len, glb.len());
+        assert_eq!(total_len % 4, 0);
+
+        let json_len = u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize;
+        assert_eq!(json_len % 4, 0);
+        assert_eq!(&glb[16..20], b"JSON");
+        let bin_hdr = 20 + json_len;
+        let bin_len = u32::from_le_bytes(glb[bin_hdr..bin_hdr + 4].try_into().unwrap()) as usize;
+        assert_eq!(bin_len % 4, 0);
+        assert_eq!(&glb[bin_hdr + 4..bin_hdr + 8], b"BIN\0");
+
+        let _ = fs::remove_dir_all(&out_dir);
+    }
+
+    #[test]
+    fn export_edges_encodes_exact_offsets_and_le_f32_coordinates() {
+        let old_m = make_single_triangle_model("P0", "TriPart", 0.0);
+        let new_m = make_single_triangle_model("P0", "TriPart", 2.5);
+        let out_dir =
+            std::env::temp_dir().join(format!("cadelta_exp_edges_{}", std::process::id()));
+        let mut manifest = make_minimal_manifest();
+        let opts = DiffOptions {
+            export_glb: false,
+            export_edges: true,
+            ..DiffOptions::default()
+        };
+        export_all(&out_dir, &old_m, &new_m, &mut manifest, &opts).expect("export edges");
+
+        let meta: serde_json::Value =
+            serde_json::from_slice(&fs::read(out_dir.join("edges.json")).unwrap()).unwrap();
+        let parts = meta["parts"].as_array().unwrap();
+        assert_eq!(parts.len(), 2);
+        assert_eq!(parts[0]["byte_offset"].as_u64(), Some(0));
+        assert_eq!(parts[0]["vertex_count"].as_u64(), Some(2));
+        assert_eq!(parts[1]["byte_offset"].as_u64(), Some(24));
+        assert_eq!(parts[1]["vertex_count"].as_u64(), Some(2));
+
+        let bin = fs::read(out_dir.join("edges.bin")).unwrap();
+        assert_eq!(bin.len(), 48);
+        // 新側 1 頂点目の z = 2.5 (byte_offset=24, z は +8..+12)
+        let z = f32::from_le_bytes(bin[32..36].try_into().unwrap());
+        assert!((z - 2.5).abs() < 1e-6);
+
+        let _ = fs::remove_dir_all(&out_dir);
+    }
+
+    #[test]
+    fn export_handles_empty_part_without_panicking() {
+        let empty = LoadedModel {
+            path: "empty.step".to_string(),
+            parts: vec![LoadedPart {
+                part_id: "P0".to_string(),
+                part_name: "EmptyPart".to_string(),
+                faces: vec![],
+                edge_segments: vec![],
+                bbox: BoundingBox::empty(),
+                geometry_hash: 0,
+            }],
+            bbox: BoundingBox::empty(),
+        };
+        let out_dir =
+            std::env::temp_dir().join(format!("cadelta_exp_empty_{}", std::process::id()));
+        let mut manifest = make_minimal_manifest();
+        manifest.parts.clear();
+        export_all(
+            &out_dir,
+            &empty,
+            &empty,
+            &mut manifest,
+            &DiffOptions::default(),
+        )
+        .expect("export empty part");
+        assert!(out_dir.join("diff_result.glb").exists());
+        assert!(out_dir.join("edges.bin").exists());
+        let _ = fs::remove_dir_all(&out_dir);
+    }
+}

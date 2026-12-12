@@ -28,6 +28,7 @@ const STATUS_COLORS: Record<DiffStatus, THREE.Color> = {
   Removed: new THREE.Color(0xef4444),
 };
 
+/** `CadViewer` から UI 層へ通知するコールバック定義。 */
 export interface CadViewerCallbacks {
   onFaceSelected?: (face: FaceDiff | null) => void;
 }
@@ -51,6 +52,12 @@ function disposeGroup(g: THREE.Group): void {
  * - Part-level merged GLB meshes + O(log F) binary search face picking
  * - Overlay (with dedicated removed-only old faces to avoid Z-fighting) & Side-by-Side modes
  * - XYZ Section Plane clipping & B-Rep edge overlay
+ */
+/**
+ * Three.js（Z-up CAD 座標系）ベースの 3D 差分ビューアコントローラ。
+ *
+ * 重ね合わせ表示・左右並列表示、O(log F) 面ピッキング、B-Rep エッジ描画、
+ * 断面クリッピング、および GPU リソース破棄を一貫管理する。
  */
 export class CadViewer {
   private container: HTMLElement;
@@ -90,6 +97,12 @@ export class CadViewer {
   private resizeObserver: ResizeObserver;
   private callbacks: CadViewerCallbacks;
 
+  /**
+   * 指定コンテナ DOM 要素に WebGL キャンバスと OrbitControls を初期化する。
+   *
+   * @param container 描画先の親 HTML 要素
+   * @param callbacks 面選択・状態通知コールバック
+   */
   constructor(container: HTMLElement, callbacks: CadViewerCallbacks = {}) {
     this.container = container;
     this.callbacks = callbacks;
@@ -165,6 +178,12 @@ export class CadViewer {
     scene.add(dir2);
   }
 
+  /**
+   * 配信済み URL プレフィックスからマニフェスト・GLB・エッジ一式を読み込む。
+   *
+   * @param baseUrl `diff_manifest.json` を含むディレクトリ URL
+   * @returns 読み込んだ `DiffManifest`
+   */
   public async loadFromBaseUrl(baseUrl: string): Promise<DiffManifest> {
     const cleanBase = baseUrl.replace(/\/+$/, '');
     const manifestRes = await fetch(`${cleanBase}/diff_manifest.json`);
@@ -185,6 +204,12 @@ export class CadViewer {
 
   /**
    * Load local diff output folder selected via file picker or drag-and-drop.
+   */
+  /**
+   * フォルダ選択またはドラッグ＆ドロップされたローカルファイル群を読み込む。
+   *
+   * @param files ユーザーが選択したファイル一覧
+   * @returns 読み込んだ `DiffManifest`
    */
   public async loadFromFiles(files: FileList | File[]): Promise<DiffManifest> {
     const fileList = Array.from(files);
@@ -224,6 +249,14 @@ export class CadViewer {
     return manifest;
   }
 
+  /**
+   * パース済みのマニフェスト・GLB バイナリ・エッジデータから 3D シーンを構築する。
+   *
+   * @param manifest 差分マニフェスト
+   * @param glbBuffer `diff_result.glb` の ArrayBuffer
+   * @param edgesMeta `edges.json` メタデータ（省略可）
+   * @param edgesBin `edges.bin` バイナリ（省略可）
+   */
   public async loadAssets(
     manifest: DiffManifest,
     glbUrl: string,
@@ -452,21 +485,25 @@ export class CadViewer {
     }
   }
 
+  /** 表示モード（重ね合わせ / 左右並列比較）を切り替える。 */
   public setViewMode(mode: ViewMode): void {
     this.viewMode = mode;
     this.applyViewMode();
   }
 
+  /** B-Rep 稜線オーバーレイの表示・非表示を切り替える。 */
   public setShowEdges(show: boolean): void {
     this.showEdges = show;
     this.updateEdgeVisibility();
   }
 
+  /** `Unchanged` 面の不透明度（0.05〜1.0）を更新する。 */
   public setUnchangedOpacity(opacity: number): void {
     this.unchangedOpacity = Math.max(0, Math.min(1, opacity));
     this.applyViewMode();
   }
 
+  /** 断面クリッピング軸と位置比率（0.0〜1.0）を設定する。 */
   public setSection(axis: SectionAxis, ratio: number): void {
     this.sectionAxis = axis;
     this.sectionRatio = ratio;
@@ -531,6 +568,12 @@ export class CadViewer {
     this.clippingPlane.set(normal, pos);
   }
 
+  /**
+   * 指定 `faceId` の面をハイライト表示し、必要に応じカメラをフォーカスする。
+   *
+   * @param faceId ハイライト対象の面 ID（`null` で解除）
+   * @param focusCamera `true` のとき対象面へカメラを移動する
+   */
   public highlightAndFocusFace(faceId: string | null, focusCamera = true): void {
     disposeGroup(this.highlightOldGroup);
     disposeGroup(this.highlightNewGroup);
@@ -582,6 +625,7 @@ export class CadViewer {
     }
   }
 
+  /** シーン全体が収まるようにカメラを標準視点プリセットへ配置する。 */
   public fitCameraToScene(preset: CameraPreset = 'iso'): void {
     if (!this.manifest) return;
     const min = new THREE.Vector3(...this.manifest.scene_bbox.min);
@@ -736,6 +780,7 @@ export class CadViewer {
     }
   };
 
+  /** アニメーションループ・リスナー・WebGL リソースをすべて解放する。 */
   public dispose(): void {
     cancelAnimationFrame(this.rafId);
     this.resizeObserver.disconnect();

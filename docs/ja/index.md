@@ -31,7 +31,7 @@ let manifest = engine.compare(
 :link: how-to/index
 :link-type: doc
 
-目的別の実践手順です。開発環境セットアップ、許容誤差・位置合わせの調整、カスタム `Aligner` 実装と Tauri 統合、Svelte 5 ビューア運用。
+目的別の実践手順です。開発環境セットアップ、許容誤差・位置合わせの調整、カスタム `Aligner` 実装、Web 3D ビューア操作ガイド。
 :::
 
 :::{grid-item-card} リファレンス
@@ -53,7 +53,7 @@ let manifest = engine.compare(
 
 - **はじめてビルド・動作確認する場合**：{doc}`how-to/install-and-dev` のあと、{doc}`tutorials/quickstart` で `fixtures/*.step` の比較とビューア表示を実行してください。
 - **位置ずれした STEP やマルチシェルを扱う場合**：{doc}`tutorials/alignment-and-multishell` と {doc}`how-to/tune-tolerances-and-alignment` を参照してください。
-- **Tauri アプリや独自パイプラインに組み込む場合**：{doc}`how-to/custom-aligner-and-tauri` と `cargo doc --workspace --no-deps --open`（Rustdoc API リファレンス）を確認してください。
+- **独自の Rust アプリやパイプラインに組み込む場合**：{doc}`how-to/custom-aligner` と `just rustdoc-open`（Rustdoc API リファレンス）を確認してください。
 - **アルゴリズムと出力スキーマを確認したい場合**：{doc}`explanation/diff-pipeline` と {doc}`reference/output-formats` を参照してください。
 
 ```{toctree}

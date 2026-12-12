@@ -42,7 +42,7 @@ function disposeGroup(g: THREE.Group): void {
     const obj = g.children[0] as THREE.Mesh | THREE.LineSegments;
     obj.geometry?.dispose();
     if (Array.isArray(obj.material)) {
-      obj.material.forEach((m) => m.dispose());
+      obj.material.forEach((m: THREE.Material) => m.dispose());
     } else {
       obj.material?.dispose();
     }
@@ -77,6 +77,7 @@ export class CadViewer {
   private highlightNewGroup = new THREE.Group();
 
   private pickables: PickableMeshRecord[] = [];
+  private overlayRemovedPickables: PickableMeshRecord[] = [];
   private faceIndexById = new Map<string, { record: PickableMeshRecord; entry: FaceRangeEntry }>();
   private manifest: DiffManifest | null = null;
 
@@ -262,7 +263,7 @@ export class CadViewer {
     }
 
     gltf.scene.updateMatrixWorld(true);
-    gltf.scene.traverse((obj) => {
+    gltf.scene.traverse((obj: THREE.Object3D) => {
       if (!(obj instanceof THREE.Mesh)) return;
 
       const nodeName = this.resolveNodeName(obj, nodeFacesMap);
@@ -367,8 +368,11 @@ export class CadViewer {
     if (totalTris <= 0) return;
 
     const outPos = new Float32Array(totalTris * 9);
+    const remappedRanges: FaceRangeEntry[] = [];
     let cursor = 0;
+    let triCursor = 0;
     for (const r of removedRanges) {
+      const startTri = triCursor;
       for (let t = r.start; t < r.end; ++t) {
         const base = t * 3;
         for (let v = 0; v < 3; ++v) {
@@ -376,7 +380,9 @@ export class CadViewer {
           outPos[cursor++] = srcPos.getY(base + v);
           outPos[cursor++] = srcPos.getZ(base + v);
         }
+        triCursor++;
       }
+      remappedRanges.push({ face: r.face, start: startTri, end: triCursor });
     }
 
     const geom = new THREE.BufferGeometry();
@@ -396,6 +402,12 @@ export class CadViewer {
     const mesh = new THREE.Mesh(geom, mat);
     mesh.name = `overlay_removed_${nodeName}`;
     this.oldRemovedGroup.add(mesh);
+    this.overlayRemovedPickables.push({
+      mesh,
+      side: 'old',
+      nodeName,
+      ranges: remappedRanges,
+    });
   }
 
   private resolveNodeName(obj: THREE.Object3D, map: Map<string, unknown>): string {
@@ -637,7 +649,11 @@ export class CadViewer {
     this.pointer.y = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
 
     this.raycaster.setFromCamera(this.pointer, this.camera);
-    const meshes = this.pickables
+    const activePool =
+      this.viewMode === 'overlay'
+        ? [...this.pickables, ...this.overlayRemovedPickables]
+        : this.pickables;
+    const meshes = activePool
       .filter((r) => r.mesh.visible && (!pickSideFilter || r.side === pickSideFilter))
       .map((r) => r.mesh);
 
@@ -651,7 +667,7 @@ export class CadViewer {
     const hit = hits[0];
     const faceIdx = hit.faceIndex;
     if (faceIdx == null) return;
-    const rec = this.pickables.find((r) => r.mesh === hit.object);
+    const rec = activePool.find((r) => r.mesh === hit.object);
     if (!rec) return;
 
     const face = this.binarySearchFace(rec.ranges, faceIdx);
@@ -691,6 +707,7 @@ export class CadViewer {
     disposeGroup(this.highlightOldGroup);
     disposeGroup(this.highlightNewGroup);
     this.pickables = [];
+    this.overlayRemovedPickables = [];
     this.faceIndexById.clear();
   }
 

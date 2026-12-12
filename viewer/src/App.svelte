@@ -136,6 +136,26 @@
     viewer?.fitCameraToScene(preset);
   }
 
+  function onFolderInputChange(e: Event) {
+    const input = e.currentTarget as HTMLInputElement;
+    void loadLocalFiles(input.files);
+  }
+
+  function onSectionAxisChange(e: Event) {
+    const sel = e.currentTarget as HTMLSelectElement;
+    updateSection(sel.value as SectionAxis, sectionRatio);
+  }
+
+  function onSectionRatioInput(e: Event) {
+    const input = e.currentTarget as HTMLInputElement;
+    updateSection(sectionAxis, parseFloat(input.value));
+  }
+
+  function onOpacityInput(e: Event) {
+    const input = e.currentTarget as HTMLInputElement;
+    updateUnchangedOpacity(parseFloat(input.value));
+  }
+
   function onDragOver(ev: DragEvent) {
     ev.preventDefault();
     isDraggingFiles = true;
@@ -197,7 +217,7 @@
         multiple
         webkitdirectory
         hidden
-        onchange={(e) => loadLocalFiles((e.target as HTMLInputElement).files)}
+        onchange={onFolderInputChange}
       />
 
       <div class="btn-group" title="表示モード切替">
@@ -222,8 +242,7 @@
         <span>断面:</span>
         <select
           value={sectionAxis}
-          onchange={(e) =>
-            updateSection((e.target as HTMLSelectElement).value as SectionAxis, sectionRatio)}
+          onchange={onSectionAxisChange}
         >
           <option value="none">オフ</option>
           <option value="x">X 軸</option>
@@ -237,8 +256,7 @@
             max="1"
             step="0.01"
             value={sectionRatio}
-            oninput={(e) =>
-              updateSection(sectionAxis, parseFloat((e.target as HTMLInputElement).value))}
+            oninput={onSectionRatioInput}
           />
         {/if}
       </div>
@@ -317,8 +335,7 @@
                 max="1"
                 step="0.05"
                 value={unchangedOpacity}
-                oninput={(e) =>
-                  updateUnchangedOpacity(parseFloat((e.target as HTMLInputElement).value))}
+                oninput={onOpacityInput}
               />
             </div>
           {/if}

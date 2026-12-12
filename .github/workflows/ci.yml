@@ -1,0 +1,85 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    name: Rust (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Check formatting
+        run: cargo fmt --all --check
+      - name: Run Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Run tests and doctests
+        run: cargo test --workspace
+      - name: Build Rustdoc (warnings as errors)
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --workspace --no-deps
+
+  viewer:
+    name: Viewer (Svelte 5 + Three.js)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: viewer/package-lock.json
+      - name: Install dependencies
+        run: npm --prefix viewer ci
+      - name: Check formatting (Oxfmt)
+        run: npm --prefix viewer run fmt:check
+      - name: Run linter (Oxlint)
+        run: npm --prefix viewer run lint
+      - name: Type check (tsc)
+        run: npm --prefix viewer run check
+      - name: Production build (Vite)
+        run: npm --prefix viewer run build
+
+  docs:
+    name: Docs (Sphinx)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: docs/requirements.txt
+      - name: Install Sphinx toolchain
+        run: pip install -r docs/requirements.txt
+      - name: Build Japanese documentation (warnings as errors)
+        run: sphinx-build -W --keep-going -b html -c docs docs/ja out/docs/html/ja
+
+  gate:
+    name: Quality Gate
+    needs: [rust, viewer, docs]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify all gates passed
+        shell: bash
+        run: |
+          if [[ "${{ needs.rust.result }}" != "success" || "${{ needs.viewer.result }}" != "success" || "${{ needs.docs.result }}" != "success" ]]; then
+            echo "One or more quality gates failed: rust=${{ needs.rust.result }}, viewer=${{ needs.viewer.result }}, docs=${{ needs.docs.result }}"
+            exit 1
+          fi

@@ -17,21 +17,45 @@ Rust 製 B-Rep カーネル [Truck](https://github.com/ricosjp/truck) と `nalge
 ## クイックスタート
 
 ```bash
-# ビルド & テスト
-cargo test --workspace
+# ビルド & テスト（fixtures/ の実 STEP ファイルに対する統合テスト + doctest）
+just test
 
-# サンプル STEP の生成・検査・差分比較
-cargo run -p cadelta-cli -- gen-samples ./samples
-cargo run -p cadelta-cli -- inspect ./samples/block_old.step
-cargo run -p cadelta-cli -- diff ./samples/aligned_old.step ./samples/aligned_new.step -o ./cadelta_out
+# 同梱フィクスチャで検査・差分比較を実行
+cargo run -p cadelta-cli -- inspect fixtures/block_old.step
+cargo run -p cadelta-cli -- diff fixtures/aligned_old.step fixtures/aligned_new.step -o ./cadelta_out
 ```
 
-出力された `./cadelta_out`（`diff_manifest.json` / `diff_result.glb` / `edges.bin` / `edges.json`）は、`viewer/` の Web ビューアへドラッグ＆ドロップで読み込めます。
+出力された `./cadelta_out`（`diff_manifest.json` / `diff_result.glb` / `edges.bin` / `edges.json`）は、Web ビューアへドラッグ＆ドロップで読み込めます。
 
 ```bash
-cd viewer
-npm install
-npm run dev
+just viewer-install
+just viewer-dev
+```
+
+## 開発コマンド（`justfile`）
+
+Windows PowerShell・Linux・macOS いずれでも動作します（`just --list` で全レシピ一覧）。
+
+```bash
+# 品質ゲート（CI と同一項目を一括検証）
+just gate           # rust-gate + viewer-gate + docs-gate（alias: just ci）
+just rust-gate      # fmt-check + clippy (-D warnings) + test + rustdoc（alias: just check）
+just viewer-gate    # Oxfmt + Oxlint + tsc --noEmit + vite build（alias: just viewer-check）
+just docs-gate      # Sphinx HTML 警告ゼロビルド（= just docs）
+
+# ドキュメント生成・閲覧
+just docs-setup     # .venv-docs 作成＋Sphinx 依存インストール
+just docs           # Sphinx 日本語ガイドを out/docs/html/ja へ生成
+just docs-serve     # Sphinx ビルド後に http://127.0.0.1:8000 で配信
+just rustdoc        # Rustdoc API リファレンス生成（alias: just doc）
+just rustdoc-open   # Rustdoc を生成してブラウザで開く
+
+# Web ビューア
+just viewer-install # npm --prefix viewer ci
+just viewer-dev     # Vite 開発サーバ起動（HMR）
+just viewer-build   # 本番ビルド（viewer/dist/）
+just viewer-preview # 本番ビルドをローカルプレビュー配信
+just gen-samples    # fixtures/ からビューア内蔵サンプルを再生成
 ```
 
 ## ワークスペース構成
@@ -40,16 +64,10 @@ npm run dev
 | --- | --- |
 | `crates/cadelta-core` | コア差分エンジン（`DiffEngine`・`step_loader`・`aligner`・`matcher`・`exporter`） |
 | `crates/cadelta-cli` | `cadelta` CLI（`inspect` / `diff` / `gen-samples`） |
+| `fixtures/` | 統合テスト・サンプル生成用の ISO-10303-21 STEP ファイル（4 ペア / 8 ファイル） |
 | `viewer/` | Svelte 5 + TypeScript + Three.js 3D 差分ビューア（Oxlint + Oxfmt） |
-
-## 開発コマンド
-
-`just` を導入している場合はリポジトリ直下の `justfile` から一括実行できます。
-
-```bash
-just check        # fmt --check + clippy (-D warnings) + test + doc
-just viewer-check # Oxfmt + Oxlint + tsc + vite build
-```
+| `docs/` | 日本語 Diátaxis ドキュメント（Sphinx + Furo + MyST） |
+| `.github/workflows/` | CI 品質ゲート（`ci.yml`） |
 
 ## ライセンス
 

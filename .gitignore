@@ -1,6 +1,9 @@
 /target/
+/out/
 /samples/
 /cadelta_out/
+/.venv-docs/
+/docs/_build/
 /viewer/node_modules/
 /viewer/dist/
 *.log

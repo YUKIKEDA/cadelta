@@ -43,6 +43,8 @@
 //! # }
 //! ```
 
+#![warn(missing_docs)]
+
 pub mod aligner;
 pub mod error;
 pub mod exporter;

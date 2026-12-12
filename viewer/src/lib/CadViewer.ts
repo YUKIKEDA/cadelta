@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { binarySearchFace, type FaceRangeEntry } from './diffUtils';
 import type {
   CameraPreset,
   DiffManifest,
@@ -11,12 +12,6 @@ import type {
   SectionAxis,
   ViewMode,
 } from './types';
-
-interface FaceRangeEntry {
-  face: FaceDiff;
-  start: number;
-  end: number; // exclusive
-}
 
 interface PickableMeshRecord {
   mesh: THREE.Mesh;
@@ -670,25 +665,12 @@ export class CadViewer {
     const rec = activePool.find((r) => r.mesh === hit.object);
     if (!rec) return;
 
-    const face = this.binarySearchFace(rec.ranges, faceIdx);
+    const face = binarySearchFace(rec.ranges, faceIdx);
     if (face) {
       this.highlightAndFocusFace(face.face_id, false);
       this.callbacks.onFaceSelected?.(face);
     }
   };
-
-  private binarySearchFace(ranges: FaceRangeEntry[], triIndex: number): FaceDiff | null {
-    let lo = 0;
-    let hi = ranges.length - 1;
-    while (lo <= hi) {
-      const mid = (lo + hi) >>> 1;
-      const r = ranges[mid];
-      if (triIndex < r.start) hi = mid - 1;
-      else if (triIndex >= r.end) lo = mid + 1;
-      else return r.face;
-    }
-    return null;
-  }
 
   private handleResize(): void {
     const w = Math.max(this.container.clientWidth, 1);

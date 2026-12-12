@@ -1,0 +1,17 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "strict": true,
+    "skipLibCheck": true,
+    "outDir": ".test-dist",
+    "rootDir": "."
+  },
+  "include": [
+    "src/lib/types.ts",
+    "src/lib/diffUtils.ts",
+    "tests/**/*.d.ts",
+    "tests/**/*.test.ts"
+  ]
+}

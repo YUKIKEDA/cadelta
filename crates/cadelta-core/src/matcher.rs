@@ -1,4 +1,8 @@
 //! 2 段階面マッチングおよびパーツ形状キャッシュ。
+//!
+//! 1. パーツ単位の対応付け（位置不変の形状ハッシュ＋重心距離）。
+//! 2. 同一 `(old_hash, new_hash, 相対重心ベクトル)` のペアに対する面比較結果のキャッシュ再利用。
+//! 3. 面単位の 2 段階評価（`Unchanged` 枝刈り → 解析曲面一致 `TrimModified` → Ericson 点-三角形最短距離 `Modified` → `Added`/`Removed`）。
 
 use std::collections::HashMap;
 
@@ -16,7 +20,17 @@ pub struct MatchOutput {
     pub cache_hits: usize,
 }
 
-/// 2 つの読み込み済みモデルを比較し、パーツ・面単位の差分を算出する。
+/// 2 つの読み込み済みモデルを比較し、パーツ・面単位の 5 状態差分を算出する。
+///
+/// # 引数
+///
+/// * `old_model` - 基準（旧）モデル。
+/// * `new_model` - 比較対象（新）モデル（必要に応じて位置合わせ変換適用済み）。
+/// * `options` - 許容誤差設定を含む比較オプション。
+///
+/// # 戻り値
+///
+/// 全パーツの [`PartDiff`] と形状キャッシュヒット数を格納した [`MatchOutput`]。
 #[must_use]
 pub fn match_models(
     old_model: &LoadedModel,
@@ -588,5 +602,85 @@ fn make_face_diff(
         bbox: face.bbox,
         triangle_start: 0,
         triangle_count: face.triangles.len() as u32,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn point_triangle_distance_interior_edge_vertex_and_degenerate() {
+        let tri = [[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 10.0, 0.0]];
+
+        // 内部直上
+        let d_int = point_triangle_distance(&Vector3::new(2.0, 2.0, 3.5), &tri);
+        assert!((d_int - 3.5).abs() < 1e-12);
+
+        // 辺 AB の外側
+        let d_edge = point_triangle_distance(&Vector3::new(5.0, -4.0, 0.0), &tri);
+        assert!((d_edge - 4.0).abs() < 1e-12);
+
+        // 頂点 A の外側
+        let d_vert = point_triangle_distance(&Vector3::new(-3.0, -4.0, 0.0), &tri);
+        assert!((d_vert - 5.0).abs() < 1e-12);
+
+        // 退化三角形（3 点一致）でも NaN にならない
+        let deg = [[1.0, 2.0, 3.0], [1.0, 2.0, 3.0], [1.0, 2.0, 3.0]];
+        let d_deg = point_triangle_distance(&Vector3::new(1.0, 2.0, 8.0), &deg);
+        assert!(d_deg.is_finite());
+        assert!((d_deg - 5.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn analytic_coincident_plane_cylinder_and_sphere() {
+        let tol = ToleranceConfig::default();
+
+        // 同一平面（反転法線含む）
+        let p1 = AnalyticSurface::Plane {
+            normal: Vector3::z(),
+            offset: 20.0,
+        };
+        let p2 = AnalyticSurface::Plane {
+            normal: -Vector3::z(),
+            offset: -20.0,
+        };
+        let p3 = AnalyticSurface::Plane {
+            normal: Vector3::z(),
+            offset: 22.0,
+        };
+        assert!(analytic_coincident(p1, p2, &tol));
+        assert!(!analytic_coincident(p1, p3, &tol));
+
+        // 同一円筒 vs 半径違い
+        let c1 = AnalyticSurface::Cylinder {
+            origin: Vector3::new(0.0, 0.0, 0.0),
+            axis: Vector3::z(),
+            radius: 15.0,
+        };
+        let c2 = AnalyticSurface::Cylinder {
+            origin: Vector3::new(0.0, 0.0, 10.0),
+            axis: -Vector3::z(),
+            radius: 15.002,
+        };
+        let c3 = AnalyticSurface::Cylinder {
+            origin: Vector3::new(0.0, 0.0, 0.0),
+            axis: Vector3::z(),
+            radius: 16.0,
+        };
+        assert!(analytic_coincident(c1, c2, &tol));
+        assert!(!analytic_coincident(c1, c3, &tol));
+
+        // 球
+        let s1 = AnalyticSurface::Sphere {
+            center: Vector3::new(1.0, 2.0, 3.0),
+            radius: 10.0,
+        };
+        let s2 = AnalyticSurface::Sphere {
+            center: Vector3::new(1.0, 2.0, 3.005),
+            radius: 10.005,
+        };
+        assert!(analytic_coincident(s1, s2, &tol));
+        assert!(!analytic_coincident(p1, s1, &tol));
     }
 }

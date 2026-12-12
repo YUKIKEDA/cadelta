@@ -52,6 +52,8 @@ jobs:
         run: npm --prefix viewer run lint
       - name: Type check (tsc)
         run: npm --prefix viewer run check
+      - name: Run unit tests (node:test)
+        run: npm --prefix viewer run test
       - name: Production build (Vite)
         run: npm --prefix viewer run build
 

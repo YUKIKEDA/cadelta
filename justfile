@@ -22,7 +22,7 @@ alias check := rust-gate
 rust-gate: fmt-check clippy test rustdoc
 
 # フロントエンド品質ゲート（フォーマット・Oxlint・型検査・ビルド）
-viewer-gate: viewer-fmt-check viewer-lint viewer-typecheck viewer-build
+viewer-gate: viewer-fmt-check viewer-lint viewer-typecheck viewer-test viewer-build
 
 # ドキュメント品質ゲート（Sphinx 警告ゼロビルド）
 docs-gate: docs
@@ -164,6 +164,10 @@ viewer-lint: _viewer-ensure-deps
 # ビューア TypeScript 型チェック（tsc --noEmit）
 viewer-typecheck: _viewer-ensure-deps
     npm --prefix viewer run check
+
+# ビューアユニットテスト（node:test）
+viewer-test: _viewer-ensure-deps
+    npm --prefix viewer run test
 
 alias viewer-check := viewer-gate
 

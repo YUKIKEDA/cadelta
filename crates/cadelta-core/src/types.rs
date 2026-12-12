@@ -1,4 +1,8 @@
-//! 公開データ型・オプション・差分マニフェスト定義。
+//! 公開データ型・許容誤差設定・差分マニフェスト定義。
+//!
+//! 本モジュールの型はいずれも `serde::Serialize` / `serde::Deserialize` を実装しており、
+//! `diff_manifest.json`（スキーマバージョン `1.0.0`）および `viewer/src/lib/types.ts` と
+//! 1 対 1 で対応します。
 
 use serde::{Deserialize, Serialize};
 
@@ -412,4 +416,78 @@ pub struct InspectReport {
     pub unique_prototypes: usize,
     /// 各パーツの詳細。
     pub parts: Vec<InspectPartSummary>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bounding_box_empty_expand_and_metrics() {
+        let mut bb = BoundingBox::empty();
+        assert!(!bb.is_valid());
+        assert_eq!(bb.diagonal(), 0.0);
+
+        bb.expand_point([10.0, -5.0, 2.0]);
+        assert!(bb.is_valid());
+        assert_eq!(bb.center(), [10.0, -5.0, 2.0]);
+        assert_eq!(bb.diagonal(), 0.0);
+
+        bb.expand_point([13.0, -1.0, 2.0]);
+        assert_eq!(bb.min, [10.0, -5.0, 2.0]);
+        assert_eq!(bb.max, [13.0, -1.0, 2.0]);
+        assert_eq!(bb.center(), [11.5, -3.0, 2.0]);
+        assert!((bb.diagonal() - 5.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn bounding_box_expand_bbox_and_intersects() {
+        let mut a = BoundingBox::empty();
+        a.expand_point([0.0, 0.0, 0.0]);
+        a.expand_point([10.0, 10.0, 10.0]);
+
+        // 無効な BBox をマージしても変化しない
+        a.expand_bbox(&BoundingBox::empty());
+        assert_eq!(a.max, [10.0, 10.0, 10.0]);
+
+        let mut b = BoundingBox::empty();
+        b.expand_point([11.0, 0.0, 0.0]);
+        b.expand_point([20.0, 10.0, 10.0]);
+
+        assert!(!a.intersects(&b, 0.0));
+        assert!(!a.intersects(&b, 0.5));
+        assert!(a.intersects(&b, 1.0));
+    }
+
+    #[test]
+    fn diff_status_and_surface_type_strings_and_serde() {
+        for (st, expected) in [
+            (DiffStatus::Unchanged, "Unchanged"),
+            (DiffStatus::TrimModified, "TrimModified"),
+            (DiffStatus::Modified, "Modified"),
+            (DiffStatus::Added, "Added"),
+            (DiffStatus::Removed, "Removed"),
+        ] {
+            assert_eq!(st.as_str(), expected);
+            let json = serde_json::to_string(&st).expect("serialize DiffStatus");
+            let back: DiffStatus = serde_json::from_str(&json).expect("deserialize DiffStatus");
+            assert_eq!(back, st);
+        }
+
+        for (ty, expected) in [
+            (SurfaceType::Plane, "Plane"),
+            (SurfaceType::Cylinder, "Cylinder"),
+            (SurfaceType::Cone, "Cone"),
+            (SurfaceType::Sphere, "Sphere"),
+            (SurfaceType::Torus, "Torus"),
+            (SurfaceType::BSpline, "BSpline"),
+            (SurfaceType::Swept, "Swept"),
+            (SurfaceType::Other, "Other"),
+        ] {
+            assert_eq!(ty.as_str(), expected);
+            let json = serde_json::to_string(&ty).expect("serialize SurfaceType");
+            let back: SurfaceType = serde_json::from_str(&json).expect("deserialize SurfaceType");
+            assert_eq!(back, ty);
+        }
+    }
 }

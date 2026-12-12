@@ -1,4 +1,13 @@
 //! 剛体位置合わせ（主軸 24 姿勢探索 ＋ 6 自由度 Point-to-Plane ICP）。
+//!
+//! 座標系がずれた旧・新 STEP モデル同士を比較する前に、`new_model` を `old_model` 座標系へ
+//! 剛体変換 $T \in \mathrm{SE}(3)$ で位置合わせします。
+//!
+//! 1. **恒等変換ガード（`Auto`）**：変換前の 60% トリム分位 RMSE が許容誤差内なら位置合わせをスキップ。
+//! 2. **主軸 24 姿勢探索**：共分散固有ベクトルから正六面体群 $O \subset \mathrm{SO}(3)$ の 24 回転を全評価。
+//! 3. **Point-to-Plane ICP**：`nalgebra` の 6 自由度線形化正規方程式＋ロドリゲスの回転公式で精密収束。
+//!
+//! 独自のアルゴリズムへ差し替える場合は [`Aligner`] トレイトを実装してください。
 
 use nalgebra::{Matrix3, Matrix4, Matrix6, Vector3, Vector6};
 
@@ -6,11 +15,24 @@ use crate::step_loader::{LoadedModel, OrientedPoint};
 use crate::types::{AlignmentMode, AlignmentResult, DiffOptions};
 
 /// 剛体位置合わせバックエンドの戦略トレイト。
+///
+/// [`crate::DiffEngine::with_aligner`] へ注入することで、内蔵の [`InertiaIcpAligner`] を
+/// 任意の位置合わせ実装に差し替えられます。
 pub trait Aligner: Send + Sync {
-    /// 手法名を返す。
+    /// マニフェストの `alignment.method` に記録される手法名を返す。
     fn name(&self) -> &'static str;
 
-    /// `new_model` を `old_model` 座標系へ合わせる 4x4 剛体変換を計算する。
+    /// `new_model` を `old_model` 座標系へ合わせる 4×4 剛体変換を計算する。
+    ///
+    /// # 引数
+    ///
+    /// * `old_model` - 基準側モデル。
+    /// * `new_model` - 変換対象モデル。
+    /// * `options` - 位置合わせモードおよび許容誤差設定。
+    ///
+    /// # 戻り値
+    ///
+    /// 適用可否・収束 RMSE・行優先 4×4 変換行列を含む [`AlignmentResult`]。
     fn align(
         &self,
         old_model: &LoadedModel,
@@ -414,6 +436,73 @@ impl KdTree3 {
             && let Some(child) = second
         {
             self.search_rec(child, query, best_idx, best_sq);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::f64::consts::FRAC_PI_2;
+
+    use super::*;
+
+    #[test]
+    fn row_major_mat4_roundtrip() {
+        let m = Matrix4::new(
+            1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0, 0.0, 0.0, 0.0, 1.0,
+        );
+        let arr = mat4_to_row_major(&m);
+        assert_eq!(arr[3], 4.0);
+        assert_eq!(arr[7], 8.0);
+        assert_eq!(arr[11], 12.0);
+        let m2 = row_major_to_mat4(&arr);
+        assert!((m - m2).norm() < 1e-12);
+    }
+
+    #[test]
+    fn rodrigues_rotation_is_proper_so3() {
+        let r_zero = rodrigues(&Vector3::zeros());
+        assert!((r_zero - Matrix3::identity()).norm() < 1e-12);
+
+        let r_z90 = rodrigues(&Vector3::new(0.0, 0.0, FRAC_PI_2));
+        let v = r_z90 * Vector3::new(1.0, 0.0, 0.0);
+        assert!((v - Vector3::new(0.0, 1.0, 0.0)).norm() < 1e-12);
+        assert!((r_z90.transpose() * r_z90 - Matrix3::identity()).norm() < 1e-12);
+        assert!((r_z90.determinant() - 1.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn kdtree_nearest_matches_brute_force() {
+        let pts: Vec<OrientedPoint> = (0..64)
+            .map(|i| {
+                let x = f64::from((i * 17) % 23) - 10.0;
+                let y = f64::from((i * 31) % 19) - 9.0;
+                let z = f64::from((i * 13) % 29) - 14.0;
+                OrientedPoint {
+                    point: Vector3::new(x, y, z),
+                    normal: Vector3::z(),
+                }
+            })
+            .collect();
+        let tree = KdTree3::build(&pts);
+
+        for q in [
+            Vector3::new(0.1, -0.2, 0.3),
+            Vector3::new(9.5, 8.5, -12.0),
+            Vector3::new(-10.0, -9.0, 14.0),
+        ] {
+            let nn = tree.nearest(&q);
+            let brute = pts
+                .iter()
+                .min_by(|a, b| {
+                    (a.point - q)
+                        .norm_squared()
+                        .total_cmp(&(b.point - q).norm_squared())
+                })
+                .expect("non-empty pts");
+            let d_tree = (nn.point - q).norm();
+            let d_brute = (brute.point - q).norm();
+            assert!((d_tree - d_brute).abs() < 1e-12);
         }
     }
 }

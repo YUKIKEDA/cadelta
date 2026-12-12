@@ -8,6 +8,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "check": "tsc --noEmit",
+    "test": "tsc -p tsconfig.test.json && node --test .test-dist/tests/*.test.js",
     "lint": "oxlint --config .oxlintrc.json src vite.config.ts",
     "lint:fix": "oxlint --config .oxlintrc.json --fix src vite.config.ts",
     "fmt": "oxfmt src vite.config.ts",

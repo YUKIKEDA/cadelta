@@ -1,4 +1,9 @@
-//! `truck-stepio` を用いた STEP ローダおよび面・エッジ幾何抽出。
+//! `truck-stepio` と `truck-meshalgo` を用いた STEP ローダおよび幾何抽出。
+//!
+//! ISO-10303-21 STEP ファイルを解析して B-Rep シェルを展開し、各面について
+//! 三角形メッシュ・面積重み付き重心・法線・AABB・解析曲面パラメータ・B-Rep 稜線折れ線を
+//! 抽出します。不正な STEP 入力でプロセスが異常終了しないよう、カーネル呼び出しは
+//! `std::panic::catch_unwind` で保護しています。
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -221,7 +226,22 @@ impl LoadedModel {
     }
 }
 
-/// STEP ファイルを読み込み、各シェルの面・三角形・エッジを抽出する。
+/// STEP ファイルを読み込み、各シェルの面・三角形・B-Rep エッジを抽出する。
+///
+/// # 引数
+///
+/// * `path` - 読み込む ISO-10303-21 STEP ファイルのパス。
+/// * `linear_deflection` - `truck-meshalgo` テッセレーション時の許容弦誤差（mm）。
+///
+/// # 戻り値
+///
+/// 全シェルのメッシュ・解析曲面・B-Rep 稜線・全体 AABB をまとめた [`LoadedModel`]。
+///
+/// # エラー
+///
+/// * [`CadeltaError::Io`] - ファイルが開けない場合。
+/// * [`CadeltaError::StepParse`] - STEP 構文解析またはシェル変換に失敗した場合。
+/// * [`CadeltaError::EmptyModel`] - 有効な面を含むシェルが 1 つも見つからない場合。
 pub fn load_step(path: &Path, linear_deflection: f64) -> Result<LoadedModel> {
     let content = std::fs::read_to_string(path).map_err(|source| CadeltaError::Io {
         path: path.to_path_buf(),
@@ -567,4 +587,61 @@ fn compute_part_hash(faces: &[ExtractedFace]) -> u64 {
     let mut hasher = DefaultHasher::new();
     sigs.hash(&mut hasher);
     hasher.finish()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::*;
+
+    fn fixture_path(name: &str) -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures")
+            .join(name)
+    }
+
+    #[test]
+    fn load_step_reports_io_error_for_missing_file() {
+        let err = load_step(Path::new("/nonexistent/cadelta_missing.step"), 0.05)
+            .expect_err("expected Io error");
+        assert!(matches!(err, CadeltaError::Io { .. }));
+    }
+
+    #[test]
+    fn load_step_reports_parse_error_for_corrupt_content() {
+        let tmp = std::env::temp_dir().join(format!("cadelta_bad_{}.step", std::process::id()));
+        std::fs::write(&tmp, "NOT A VALID STEP FILE AT ALL").expect("write corrupt step");
+        let err = load_step(&tmp, 0.05).expect_err("expected StepParse error");
+        let _ = std::fs::remove_file(&tmp);
+        assert!(matches!(err, CadeltaError::StepParse { .. }));
+    }
+
+    #[test]
+    fn load_step_reports_empty_model_when_no_shells() {
+        let tmp = std::env::temp_dir().join(format!("cadelta_empty_{}.step", std::process::id()));
+        let empty_step = "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('empty.step','',(''),(''),'','','');\nFILE_SCHEMA(('AP203_CONFIGURATION_CONTROLLED_3D_DESIGN_OF_MECHANICAL_PARTS_AND_ASSEMBLIES_MIM_LF'));\nENDSEC;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n";
+        std::fs::write(&tmp, empty_step).expect("write empty step");
+        let err = load_step(&tmp, 0.05).expect_err("expected EmptyModel error");
+        let _ = std::fs::remove_file(&tmp);
+        assert!(matches!(err, CadeltaError::EmptyModel { .. }));
+    }
+
+    #[test]
+    fn apply_transform_shifts_bbox_while_preserving_geometry_hash() {
+        let mut model = load_step(&fixture_path("block_old.step"), 0.05).expect("load block_old");
+        let orig_hash = model.parts[0].geometry_hash;
+        let orig_min = model.bbox.min;
+        let orig_max = model.bbox.max;
+
+        let tf = Matrix4::new_translation(&Vector3::new(50.0, -25.0, 10.0));
+        model.apply_transform(&tf);
+
+        assert!((model.bbox.min[0] - (orig_min[0] + 50.0)).abs() < 1e-6);
+        assert!((model.bbox.min[1] - (orig_min[1] - 25.0)).abs() < 1e-6);
+        assert!((model.bbox.max[2] - (orig_max[2] + 10.0)).abs() < 1e-6);
+        // 形状ハッシュは並進不変
+        let recomputed = compute_part_hash(&model.parts[0].faces);
+        assert_eq!(recomputed, orig_hash);
+    }
 }

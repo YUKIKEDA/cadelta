@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { CadViewer } from './lib/CadViewer';
+  import { extractStatusCounts, filterManifestFaces } from './lib/diffUtils';
   import type {
     CameraPreset,
     DiffManifest,
@@ -42,36 +43,9 @@
   });
   let loadError = $state<string | null>(null);
 
-  const statusCounts = $derived.by(() => {
-    const counts: Record<DiffStatus, number> = {
-      Added: 0,
-      Removed: 0,
-      Modified: 0,
-      TrimModified: 0,
-      Unchanged: 0,
-    };
-    if (!manifest) return counts;
-    counts.Added = manifest.summary.added_faces;
-    counts.Removed = manifest.summary.removed_faces;
-    counts.Modified = manifest.summary.modified_faces;
-    counts.TrimModified = manifest.summary.trim_modified_faces;
-    counts.Unchanged = manifest.summary.unchanged_faces;
-    return counts;
-  });
+  const statusCounts = $derived.by(() => extractStatusCounts(manifest));
 
-  const allFaces = $derived.by(() => {
-    if (!manifest) return [] as Array<{ partName: string; face: FaceDiff }>;
-    const list: Array<{ partName: string; face: FaceDiff }> = [];
-    for (const part of manifest.parts) {
-      const label = part.part_name || part.part_id;
-      for (const face of part.faces) {
-        if (statusFilter[face.status]) {
-          list.push({ partName: label, face });
-        }
-      }
-    }
-    return list;
-  });
+  const allFaces = $derived.by(() => filterManifestFaces(manifest, statusFilter));
 
   const selectedEntry = $derived.by(() => {
     if (!manifest || !selectedFaceId) return null;

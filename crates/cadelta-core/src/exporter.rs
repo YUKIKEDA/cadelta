@@ -1,4 +1,8 @@
 //! 純 Rust 製 GLB 2.0 ライタ、`edges.bin` / `edges.json`、および `diff_manifest.json` エクスポータ。
+//!
+//! Web 3D ビューアで 1 パーツ = 1 ドローコールと $O(\log F)$ 面ピッキングを両立するため、
+//! パーツ単位で結合した三角形メッシュを glTF 2.0 バイナリ（`diff_result.glb`）へ直接書き出し、
+//! 各面の三角形範囲 `[triangle_start, triangle_start + triangle_count)` を [`PartDiff`] へ記録します。
 
 use std::collections::HashMap;
 use std::fs;
@@ -10,8 +14,21 @@ use crate::error::{CadeltaError, Result};
 use crate::step_loader::{LoadedModel, LoadedPart};
 use crate::types::{DiffManifest, DiffOptions, PartDiff};
 
-/// GLB 内の各面三角形範囲 `(triangle_start, triangle_count)` を `PartDiff` に埋め込み、
-/// 出力ディレクトリへ成果物一式を書き出す。
+/// 各面の三角形範囲 `(triangle_start, triangle_count)` を `manifest` へ埋め込み、
+/// 指定ディレクトリへ成果物一式（GLB / B-Rep エッジ / マニフェスト JSON）を書き出す。
+///
+/// # 引数
+///
+/// * `output_dir` - 出力先ディレクトリ（未存在時は自動作成）。
+/// * `old_model` - 基準（旧）モデル。
+/// * `new_model` - 比較対象（新）モデル。
+/// * `manifest` - 書き出し対象のマニフェスト（ファイル名と三角形範囲をインプレース更新）。
+/// * `options` - `export_glb` / `export_edges` の有効・無効フラグ。
+///
+/// # エラー
+///
+/// * [`CadeltaError::Io`] - ディレクトリ作成またはファイル書き込みに失敗した場合。
+/// * [`CadeltaError::Json`] - JSON シリアライズに失敗した場合。
 pub fn export_all(
     output_dir: &Path,
     old_model: &LoadedModel,
